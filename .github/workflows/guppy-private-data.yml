@@ -35,16 +35,16 @@ jobs:
             base="$BASE_SHA"
           fi
           additions="$(git diff --name-only --diff-filter=A -z "$base" "$HEAD_SHA" | python3 -c '
-import sys
-paths = (p.decode("utf-8", "surrogateescape") for p in sys.stdin.buffer.read().split(bytes([0])) if p)
-private = ("config", "dbdocs", "error", "security", "stats", "tmp", "users")
-for p in paths:
-    bits = p.split("/")
-    if len(bits) >= 3 and bits[:2] == ["public_html", "save"]:
-        print(p)
-    elif len(bits) >= 4 and bits[:2] == ["public_html", "data"] and bits[2] in private and bits[-1] != ".htaccess":
-        print(p)
-' )"
+          import sys
+          paths = (p.decode("utf-8", "surrogateescape") for p in sys.stdin.buffer.read().split(bytes([0])) if p)
+          private = ("config", "dbdocs", "error", "security", "stats", "tmp", "users")
+          for p in paths:
+              bits = p.split("/")
+              if len(bits) >= 3 and bits[:2] == ["public_html", "save"]:
+                  print(p)
+              elif len(bits) >= 4 and bits[:2] == ["public_html", "data"] and bits[2] in private and bits[-1] != ".htaccess":
+                  print(p)
+          ' )"
           if [[ -n "$additions" ]]; then
             echo "::error::New GuppY runtime data must never be committed:"
             printf '%s\n' "$additions"
