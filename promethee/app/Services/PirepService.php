@@ -226,7 +226,7 @@ class PirepService extends Service
         // If the depart time isn't set, then try to calculate it by
         // subtracting the flight time from the block_on (arrival) time
         if (!$pirep->block_off_time && $pirep->flight_time > 0) {
-            $pirep->block_off_time = $pirep->block_on_time->subMinutes($pirep->flight_time);
+            $pirep->block_off_time = $pirep->block_on_time->copy()->subMinutes($pirep->flight_time);
         }
 
         // Check that there's a submit time
@@ -318,6 +318,11 @@ class PirepService extends Service
             } else {
                 $pirep->block_on_time = Carbon::now('UTC');
             }
+        }
+
+        // Preserve recorded block times; reconstruct a missing departure from the flight duration.
+        if (!$pirep->block_off_time && $pirep->block_on_time && $pirep->flight_time > 0) {
+            $pirep->block_off_time = $pirep->block_on_time->copy()->subMinutes($pirep->flight_time);
         }
 
         // Check that there's a submit time
