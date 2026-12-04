@@ -85,6 +85,7 @@ class AirInterIdController extends Controller
             $expectedNonce === ''
             || $codeVerifier === ''
             || $issuedAt <= 0
+            || $issuedAt > time() + 30
             || (time() - $issuedAt) > 600
         ) {
             abort(419, 'Contexte OIDC Argos incomplet ou expiré.');
@@ -177,20 +178,23 @@ class AirInterIdController extends Controller
             abort(502, 'Le profil Argos ne correspond pas à l’identité authentifiée.');
         }
 
-        $identity = collect($profile['identities'] ?? [])
-            ->first(
-                fn (array $identity) =>
-                    ($identity['provider'] ?? null) === 'promethee'
-            );
-
-        if (!$identity || empty($identity['id'])) {
-            abort(403, 'Votre compte Argos n’est pas encore lié à Prométhée.');
+        $links = collect((array) ($profile['identities'] ?? []))
+            ->filter(fn ($identity) => is_array($identity)
+                && ($identity['provider'] ?? null) === 'promethee')->values();
+        if ($links->count() !== 1 || !is_scalar($links[0]['id'] ?? null)
+            || !ctype_digit((string) $links[0]['id'])
+            || !in_array($profile['state'] ?? null, ['active', 'on_leave'], true)) {
+            abort(403, 'Une identité Prométhée active et unique est requise.');
         }
+        $identity = $links[0];
 
         $user = User::query()->find($identity['id']);
 
         if (!$user) {
             abort(403, 'Le compte Prométhée lié à Argos est introuvable.');
+        }
+        if (filled($user->argos_subject) && !hash_equals((string) $user->argos_subject, (string) $profile['sub'])) {
+            abort(403, 'Le sujet Argos ne correspond pas au compte pilote.');
         }
 
         if (
@@ -245,11 +249,13 @@ class AirInterIdController extends Controller
 
         $user->forceFill($sync)->save();
 
-        // Use the web guard explicitly and keep a remember cookie as a
-        // resilient fallback for shared-hosting setups where PHP session
-        // persistence can be unreliable across redirects.
-        Auth::guard('web')->login($user, true);
+        // Argos-backed sessions must never be restored by an independent remember cookie.
+        Auth::guard('web')->login($user, false);
         $request->session()->regenerate();
+        $request->session()->put('argos_session', [
+            'subject' => (string) $profile['sub'],
+            'credential' => Crypt::encryptString((string) $tokenResponse->json('access_token')),
+        ]);
         $request->session()->save();
 
         if (!Auth::guard('web')->check() || (int) Auth::guard('web')->id() !== (int) $user->getKey()) {
