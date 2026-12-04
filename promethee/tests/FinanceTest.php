@@ -1202,6 +1202,28 @@ final class FinanceTest extends TestCase
         $this->assertSame(0, $journal->transactionsReferencingObjectQuery($inactive)->count());
     }
 
+    public function test_pirep_finance_presentation_includes_only_its_repatriation_bonus(): void
+    {
+        [$user, $pirep] = $this->createFullPirep();
+        $pilotJournal = $user->journal ?: $user->initJournal();
+        $companyJournal = $pirep->airline->journal;
+        $finance = app(FinanceService::class);
+        $base = new Money(2000);
+        $bonus = new Money(2000);
+        $finance->creditToJournal($pilotJournal, $base, $pirep, 'Pilot payment', 'Pilot Pay', 'pilot_pay');
+        $finance->debitFromJournal($companyJournal, $base, $pirep, 'Pilot payment', 'Pilot Pay', 'pilot_pay');
+        $memo = 'Prime mission rapatriement ×2.0 · PIREP '.$pirep->id;
+        $finance->creditToJournal($pilotJournal, $bonus, $user, $memo, 'Mission Bonus', 'repatriation_bonus');
+        $finance->debitFromJournal($companyJournal, $bonus, $user, $memo, 'Mission Bonus', 'repatriation_bonus');
+        $finance->creditToJournal($pilotJournal, $bonus, $user, $memo.'-other', 'Mission Bonus', 'repatriation_bonus');
+
+        $report = app(\Modules\Promethee\Services\PirepFinancePresentationService::class)
+            ->build($pirep->fresh(['user.journal', 'airline.journal']));
+        $this->assertSame(4000, (int) $report['pilot_net']->getAmount());
+        $this->assertSame(4000, (int) $report['debits']->getAmount());
+        $this->assertContains('Prime de rapatriement', $report['rows']->pluck('label')->all());
+    }
+
     public function test_pirep_expenses_nightly()
     {
         /** @var JournalRepository $journalRepo */

@@ -9,19 +9,8 @@ class PirepFinancePresentationService
 {
     public function build(Pirep $pirep, ?int $passengerCount = null): array
     {
-        $companyTransactions = $pirep->airline?->journal
-            ? $pirep->airline->journal
-                ->transactionsReferencingObjectQuery($pirep)
-                ->orderBy('post_date')
-                ->get()
-            : collect();
-
-        $pilotTransactions = $pirep->user?->journal
-            ? $pirep->user->journal
-                ->transactionsReferencingObjectQuery($pirep)
-                ->orderBy('post_date')
-                ->get()
-            : collect();
+        $companyTransactions = $this->transactionsForPirep($pirep->airline?->journal, $pirep);
+        $pilotTransactions = $this->transactionsForPirep($pirep->user?->journal, $pirep);
 
         $credits = (int) $companyTransactions->sum('credit');
         $debits = (int) $companyTransactions->sum('debit');
@@ -76,6 +65,27 @@ class PirepFinancePresentationService
         ];
     }
 
+    private function transactionsForPirep(?\App\Models\Journal $journal, Pirep $pirep): \Illuminate\Support\Collection
+    {
+        if (!$journal) {
+            return collect();
+        }
+
+        // Repatriation bonuses are deliberately posted against the pilot,
+        // not the PIREP: recalculating flight finances must not erase them.
+        // Include only entries for this exact report, without reposting money.
+        return $journal->transactions()->where(function ($query) use ($pirep) {
+            $query->where(function ($direct) use ($pirep) {
+                $direct->where('ref_model', Pirep::class)->where('ref_model_id', $pirep->id);
+            })->orWhere(function ($bonus) use ($pirep) {
+                $bonus->where('ref_model', \App\Models\User::class)
+                    ->where('ref_model_id', $pirep->user_id)
+                    ->where('transaction_group', 'Mission Bonus')
+                    ->where('memo', 'like', 'Prime mission rapatriement ×% · PIREP '.$pirep->id);
+            });
+        })->orderBy('post_date')->get();
+    }
+
     private function presentTransaction($transaction): array
     {
         $credit = (int) ($transaction->credit ?? 0);
@@ -114,6 +124,10 @@ class PirepFinancePresentationService
 
         if (str_contains($search, 'fuel')) {
             return ['Carburant', 'Carburant'];
+        }
+
+        if (str_contains($search, 'repatriation_bonus') || str_contains($search, 'prime mission rapatriement')) {
+            return ['Personnel navigant', 'Prime de rapatriement'];
         }
 
         if (str_contains($search, 'pilot_pay') || str_contains($search, 'pilot pay')) {
