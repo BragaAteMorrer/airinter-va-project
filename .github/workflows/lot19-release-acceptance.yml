@@ -17,6 +17,7 @@ jobs:
       - name: Validate operational tooling
         run: |
           bash -n ops/lot19/preflight.sh
+          php -l ops/lot19/migration_rehearsal.php
           python3 -m unittest discover -s ops/lot19 -p 'test_*.py'
       - name: Record source revision
         run: git rev-parse HEAD
