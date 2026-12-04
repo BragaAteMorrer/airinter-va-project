@@ -64,6 +64,7 @@ for (const [file, budget] of Object.entries(budgets)) {
 }
 
 const hermesIndex = read('../acars/wwwroot/index.html');
+const hermesMinitelLoader = read('../acars/wwwroot/hermes-minitel-loader.js');
 const hermesApp = read('../acars/wwwroot/app.js');
 const hermesMap = read('../acars/wwwroot/hermes-map.js');
 const hermesReview = read('../acars/wwwroot/hermes-review.js');
@@ -377,7 +378,8 @@ expect(hermesEraComponents.includes('1999–2005')
   'Hermès historical adapter layer must cover navigation and operational workflow components.');
 expect(!hermesTheme.includes('body[data-era="2000"] .rail-nav-label'),
   'Hermès recent component-era overrides must not leak back into the base theme stylesheet.');
-expect(hermesIndex.includes('/hermes-minitel.css?rev=')
+expect(hermesIndex.includes('/hermes-minitel-loader.js?rev=')
+    && hermesMinitelLoader.includes('/hermes-minitel.css?rev=')
     && hermesIndex.includes('window.loadHermesMinitel'),
   'Hermès must preserve the native lazy-loaded Minitel runtime instead of reducing it to a DOM skin.');
 

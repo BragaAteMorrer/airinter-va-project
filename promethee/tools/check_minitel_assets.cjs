@@ -195,7 +195,8 @@ if (!hermesApp.includes("['modern', '2000', 'minitel']")) {
   failures += 1;
   console.error('Hermès Minitel era is not enabled in app.js.');
 }
-if (!hermesIndex.includes('value="minitel"') || !hermesIndex.includes('/hermes-minitel.js')) {
+const hermesLoader = fs.readFileSync(path.join(root, '..', 'acars', 'wwwroot', 'hermes-minitel-loader.js'), 'utf8');
+if (!hermesIndex.includes('value="minitel"') || !hermesIndex.includes('/hermes-minitel-loader.js') || !hermesLoader.includes('/hermes-minitel.js')) {
   failures += 1;
   console.error('Hermès Minitel selector/assets are not mounted in index.html.');
 }
