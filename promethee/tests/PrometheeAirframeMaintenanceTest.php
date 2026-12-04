@@ -369,6 +369,45 @@ final class PrometheeAirframeMaintenanceTest extends TestCase
         $this->assertFalse($service->completeCheck((int) $aircraft->id));
     }
 
+    public function test_overdue_check_with_foreign_legacy_operation_is_not_finalizable(): void
+    {
+        if (!Schema::hasTable('disposable_maintenance')) {
+            $this->markTestSkipped('Legacy maintenance is unavailable.');
+        }
+
+        $aircraft = $this->createSubfleetWithAircraft(1, 'LFPO')['aircraft']->first();
+        $aircraft->update(['status' => AircraftStatus::MAINTENANCE, 'state' => AircraftState::PARKED]);
+        $service = app(AirframeMaintenanceService::class);
+        $service->syncFleet();
+
+        DB::table('promethee_airframe_maintenance')->where('aircraft_id', $aircraft->id)->update([
+            'active_check' => 'a',
+            'active_started_at' => now()->subHours(2),
+            'active_due_at' => now()->subHour(),
+        ]);
+        DB::table('disposable_maintenance')->updateOrInsert(
+            ['aircraft_id' => $aircraft->id],
+            [
+                'curr_state' => 100,
+                'time_a' => 0, 'time_b' => 0, 'time_c' => 0,
+                'cycle_a' => 0, 'cycle_b' => 0, 'cycle_c' => 0,
+                'act_note' => 'Legacy maintenance',
+                'act_start' => now()->subHours(2),
+                'act_end' => now()->subHour(),
+                'op_type' => null,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]
+        );
+
+        $state = $service->fleetStatus()->firstWhere('aircraft_id', $aircraft->id);
+        $this->assertTrue($state->active_legacy_conflict);
+        $this->assertTrue($state->active_requires_attention);
+        $this->assertFalse($state->active_can_finalize);
+        $this->assertFalse($service->completeCheck((int) $aircraft->id));
+        $this->assertSame(AircraftStatus::MAINTENANCE, $aircraft->fresh()->status);
+    }
+
     public function test_legacy_cron_cannot_release_a_promethee_check(): void
     {
         if (!Schema::hasTable('disposable_maintenance')) {
