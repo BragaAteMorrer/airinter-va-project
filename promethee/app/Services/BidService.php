@@ -3,11 +3,13 @@
 namespace App\Services;
 
 use App\Contracts\Service;
+use App\Exceptions\AircraftNotAvailable;
 use App\Exceptions\BidExistsForAircraft;
 use App\Exceptions\BidExistsForFlight;
 use App\Exceptions\UserBidLimit;
 use App\Models\Aircraft;
 use App\Models\Bid;
+use App\Models\Enums\AircraftStatus;
 use App\Models\Flight;
 use App\Models\Pirep;
 use App\Models\SimBrief;
@@ -138,6 +140,10 @@ class BidService extends Service
             $existing = Bid::where(['user_id' => $user->id, 'flight_id' => $flight->id])->first();
             if ($existing) {
                 return $this->getBid($user, $existing->id);
+            }
+
+            if ($aircraft && $aircraft->status !== AircraftStatus::ACTIVE) {
+                throw new AircraftNotAvailable($aircraft);
             }
 
             // Get all of the bids for this user. See if they're allowed to have multiple
