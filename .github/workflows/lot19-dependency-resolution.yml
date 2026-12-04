@@ -1,0 +1,51 @@
+name: Lot 19 dependency resolution
+on:
+  push:
+    branches: [feat/lot19-infrastructure-release-gates]
+    paths:
+      - '.github/workflows/lot19-dependency-resolution.yml'
+      - 'airinter-id/composer.json'
+      - 'promethee/composer.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  resolve:
+    strategy:
+      fail-fast: false
+      matrix:
+        application: [airinter-id, promethee]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ matrix.application }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          extensions: mbstring, pdo_sqlite, intl, bcmath, simplexml, zip, openssl, curl, gd
+      - name: Resolve patched dependency candidates without executing package scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ matrix.application }}" == airinter-id ]]; then
+            composer update laravel/framework phpseclib/phpseclib 'symfony/*' web-auth/webauthn-lib --with-all-dependencies --no-install --no-scripts --no-plugins --no-interaction
+          else
+            composer update aws/aws-sdk-php composer/composer guzzlehttp/guzzle guzzlehttp/psr7 laravel/framework league/commonmark league/flysystem mtdowling/jmespath.php phpseclib/phpseclib 'symfony/*' --with-all-dependencies --no-install --no-scripts --no-plugins --no-interaction
+          fi
+          composer validate --no-check-publish
+      - name: Audit candidate
+        run: composer audit --locked --no-dev
+      - name: Upload resolved manifest and lock for review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-candidate-${{ matrix.application }}
+          path: |
+            ${{ matrix.application }}/composer.json
+            ${{ matrix.application }}/composer.lock
+          if-no-files-found: error
