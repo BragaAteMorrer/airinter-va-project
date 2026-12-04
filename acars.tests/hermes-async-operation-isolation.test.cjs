@@ -109,7 +109,12 @@ const dispatch = (operation, pirep, status = 'READY') => ({
   // Guard all three asynchronous SimBrief code paths, not only Dispatch.
   assert.match(app, /applyBriefing\(briefing, 'l’API SimBrief', expected\)/);
   assert.match(app, /applyBriefing\(briefing, 'le vol SimBrief lié à cette opération', expected\)/);
-  assert.match(app, /if \(!sameFlightContext\(expected\)\) \{ clearInterval\(waitForClose\); return; \}/);
+  const company = app.slice(app.indexOf("$('#simbriefBtn').onclick"), app.indexOf('// The local plan module'));
+  assert.match(company, /while \(sameFlightContext\(expected\) && Date\.now\(\) < deadline\)/);
+  assert.match(company, /await new Promise\(resolve => setTimeout\(resolve, 5000\)\);\s+if \(!sameFlightContext\(expected\)\) return;/);
+  assert.match(company, /assertFlightContext\(expected\);\s+await applyBriefing/);
+  assert.match(company, /await call\('\/api\/open-external'/);
+  assert.doesNotMatch(company, /window\.open\(/);
   assert.match(planning, /assertFlightContext\(expected\);\s+pirepId = result\.id/);
   console.log('Hermès async isolation: changed flights, aircraft, out-of-order Dispatch and SimBrief guards OK');
 })().catch(error => { console.error(error); process.exitCode = 1; });
