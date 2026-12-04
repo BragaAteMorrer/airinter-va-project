@@ -11,6 +11,8 @@ use Tests\TestCase;
 
 class ArgosSecurityRegressionTest extends TestCase
 {
+    use RefreshDatabase;
+
     private function pilot(): User
     {
         return User::create([
