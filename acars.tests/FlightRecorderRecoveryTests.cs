@@ -221,6 +221,22 @@ public sealed class FlightRecorderRecoveryTests
         Assert.Contains("pirep-incomplete", backup);
     }
 
+    [Fact]
+    public async Task Pending_telemetry_is_preserved_when_connected_server_does_not_match()
+    {
+        var recorder = NewRecorder();
+        recorder.Start("https://promethee.example", "pirep-server", Ground(DateTimeOffset.UtcNow), "op-server");
+        var client = new PhpVmsClient();
+        var pendingIds = recorder.Pending.Select(x => x.Sample.SampleId).ToArray();
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => TelemetryService.SendPending(client, recorder));
+
+        Assert.Contains("autre serveur", error.Message);
+        Assert.Equal(pendingIds, recorder.Pending.Select(x => x.Sample.SampleId).ToArray());
+        Assert.Equal("pirep-server", recorder.Flight?.PirepId);
+        Assert.Equal(1, recorder.NetworkGate.CurrentCount);
+    }
+
     private static string NewFolder() =>
         Path.Combine(Path.GetTempPath(), "AirInter-Hermes-Tests", Guid.NewGuid().ToString("N"));
 

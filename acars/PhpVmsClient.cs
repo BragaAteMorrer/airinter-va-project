@@ -98,6 +98,14 @@ public sealed class PhpVmsClient
     public Task<JsonElement> Send(string path, object? body = null) =>
         SendRequest(body is null ? HttpMethod.Get : HttpMethod.Post, path, body);
 
+    // Bind each queued request to the server that owns the recorded flight.
+    public Task<JsonElement> SendForServer(string expectedServer, string path, object? body = null)
+    {
+        if (!FlightRecorder.SameServer(expectedServer, Server))
+            throw new InvalidOperationException("Synchronisation refusée : ce vol appartient à un autre serveur Prométhée.");
+        return SendRequest(body is null ? HttpMethod.Get : HttpMethod.Post, path, body);
+    }
+
     public Task<JsonElement> Delete(string path) =>
         SendRequest(HttpMethod.Delete, path);
 
