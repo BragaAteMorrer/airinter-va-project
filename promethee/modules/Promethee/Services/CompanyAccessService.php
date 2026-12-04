@@ -54,7 +54,10 @@ class CompanyAccessService
         return DB::table('airlines')
             ->leftJoin('promethee_airline_access_rules as access', 'access.airline_id', '=', 'airlines.id')
             ->where('airlines.active', true)
-            ->whereRaw('COALESCE(access.min_flight_hours, 0) * 60 <= ?', [$minutes])
+            ->where(function ($query) use ($minutes) {
+                $query->whereNull('access.min_flight_hours')
+                    ->orWhere('access.min_flight_hours', '<=', $minutes / 60);
+            })
             ->pluck('airlines.id')
             ->map(fn ($id) => (int) $id);
     }
