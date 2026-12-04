@@ -73,7 +73,7 @@ public sealed class FlightTrackingEngine
             // interval after restoring TAXI_IN, not a sample to discard.
             if (Phase == FlightPhase.TaxiIn
                 && current.OnGround == true
-                && current.StandSecured == true
+                && AircraftGroundSafety.CanConfirmStandForWorkflow(current)
                 && current.GroundSpeedKnots is { } initialSpeed && initialSpeed < 2)
                 parkedSince = current.RecordedAt;
             if (Phase == FlightPhase.Landing && current.OnGround == true && !landingConfirmed) {
@@ -315,7 +315,7 @@ public sealed class FlightTrackingEngine
     {
         if (Phase == FlightPhase.TaxiIn
             && current.OnGround == true
-            && current.StandSecured == true
+            && AircraftGroundSafety.CanConfirmStandForWorkflow(current)
             && current.GroundSpeedKnots is { } speed && speed < 2)
         {
             parkedSince ??= current.RecordedAt;

@@ -326,6 +326,21 @@ function updateNextAction(state, ready) {
   button.onclick = action;
 }
 
+// Match the native fallback using observed aircraft identity, not selected variant.
+function fenixParkingFallback(latest) {
+  const identity = [
+    snapshotValue(latest, 'aircraftTitle', 'AircraftTitle'),
+    snapshotValue(latest, 'aircraftIcao', 'AircraftIcao'),
+    snapshotValue(latest, 'aircraftModel', 'AircraftModel')
+  ].join(' ');
+  const speed = snapshotValue(latest, 'groundSpeedKnots', 'GroundSpeedKnots');
+  const engines = snapshotValue(latest, 'enginesRunning', 'EnginesRunning');
+  return /fenix/i.test(identity) && /A31[9]|A32[01]/i.test(identity)
+    && snapshotValue(latest, 'onGround', 'OnGround') === true
+    && Number.isFinite(speed) && speed >= 0 && speed < 1
+    && Array.isArray(engines) && engines.length >= 2 && engines.every(value => value === false);
+}
+
 function updatePreflight(status, state, ready) {
   const container = $('#preflightChecks');
   if (!container) return;
@@ -376,7 +391,7 @@ function updatePreflight(status, state, ready) {
                 + ' · comparaison informative')
             : (selectedVariant.label + ' · add-on sélectionné · identité simulateur informative')), 'informational'],
     ['AU SOL', onGround === null ? null : onGround === true, onGround === null ? 'information indisponible' : (onGround ? 'confirmé' : 'avion en vol'), 'blocking'],
-    ['STATIONNEMENT', standSecured === true ? true : standSecured === false ? false : null, brakeDetail, 'verify'],
+    ['STATIONNEMENT', standSecured === true ? true : standSecured === false ? false : null, brakeDetail + (standSecured !== true && fenixParkingFallback(latest) ? ' · exception Fenix temporaire : avion immobilisé, moteurs arrêtés' : ''), standSecured !== true && fenixParkingFallback(latest) ? 'informational' : 'verify'],
     ['MOTEURS', enginesStopped, enginesStopped === null ? 'information indisponible' : (enginesStopped ? 'arrêtés' : 'en fonctionnement'), 'verify']
   ];
 
@@ -420,7 +435,7 @@ function updateWorkflow() {
   const groundSpeed = snapshotValue(latest, 'groundSpeedKnots', 'GroundSpeedKnots');
   const engines = snapshotValue(latest, 'enginesRunning', 'EnginesRunning');
   const enginesStoppedOrUnknown = !Array.isArray(engines) || engines.length === 0 || !engines.some(Boolean);
-  const preflightSafe = onGround === true && standSecured === true
+  const preflightSafe = onGround === true && (standSecured === true || fenixParkingFallback(latest))
     && typeof groundSpeed === 'number' && groundSpeed < 2 && enginesStoppedOrUnknown;
   const acceptedAdapters = Array.isArray(selectedVariant?.adapter_ids) ? selectedVariant.adapter_ids : [];
   const capabilityReport = lastStatus?.aircraftCapabilities || lastStatus?.AircraftCapabilities || {};
