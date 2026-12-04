@@ -290,4 +290,22 @@ final class BidTest extends TestCase
         $this->assertEquals($aircraft->id, $bid2->aircraft_id);
         $this->assertTrue($flight2->has_bid);
     }
+
+    public function test_repeated_aircraft_reservation_returns_existing_bid(): void
+    {
+        $this->settingsRepo->store('pireps.restrict_aircraft_to_rank', false);
+        $this->settingsRepo->store('pireps.only_aircraft_at_dpt_airport', false);
+        $this->settingsRepo->store('bids.allow_multiple_bids', false);
+        $this->settingsRepo->store('bids.block_aircraft', true);
+        $user = User::factory()->create();
+        $fleet = $this->createSubfleetWithAircraft(2);
+        $aircraft = $fleet['aircraft']->first();
+        $flight = $this->addFlight($user, [], $fleet['subfleet']->id);
+
+        $first = $this->bidSvc->addBid($flight, $user, $aircraft);
+        $second = $this->bidSvc->addBid($flight, $user, $aircraft);
+        $this->assertEquals($first->id, $second->id);
+        $this->assertEquals(1, Bid::where('aircraft_id', $aircraft->id)->count());
+    }
+
 }
