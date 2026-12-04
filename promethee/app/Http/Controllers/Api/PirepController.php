@@ -22,6 +22,7 @@ use App\Models\Acars;
 use App\Models\Enums\AcarsType;
 use App\Models\Enums\PirepFieldSource;
 use App\Models\Enums\PirepSource;
+use App\Models\Enums\PirepState;
 use App\Models\Pirep;
 use App\Models\PirepComment;
 use App\Models\PirepFare;
@@ -255,13 +256,31 @@ class PirepController extends Controller
      */
     public function file(string $pirep_id, FileRequest $request): PirepResource
     {
+        return DB::transaction(function () use ($pirep_id, $request) {
+            $pirep = Pirep::query()->lockForUpdate()->findOrFail($pirep_id);
+            abort_unless((int) $pirep->user_id === (int) Auth::id(), 403);
+
+            // A repeated Hermès FILE acknowledges the existing report without
+            // replaying PirepFiled, acceptance, finance or aircraft movements.
+            if (str_starts_with((string) $pirep->source_name, 'Hermes ACARS [op_')
+                && $pirep->submitted_at !== null
+                && in_array((int) $pirep->state, [PirepState::PENDING, PirepState::ACCEPTED, PirepState::REJECTED], true)) {
+                return $this->get($pirep->id);
+            }
+
+            return $this->fileLocked($pirep, $request);
+        });
+    }
+
+    private function fileLocked(Pirep $pirep, FileRequest $request): PirepResource
+    {
+        $pirep_id = $pirep->id;
         Log::info('PIREP File, pirep_id: '.$pirep_id.', user_id: '.Auth::id());
 
         /** @var User $user */
         $user = Auth::user();
 
         // Check if the status is cancelled...
-        $pirep = Pirep::find($pirep_id);
         $this->checkCancelled($pirep);
         $this->checkReadOnly($pirep);
 
