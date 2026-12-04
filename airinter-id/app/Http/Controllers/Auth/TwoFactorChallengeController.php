@@ -38,8 +38,10 @@ class TwoFactorChallengeController extends Controller
         ]);
 
         $user = User::query()->find($request->session()->get('auth.two_factor_user_id'));
-        if (!$user || !$user->canUseSso() || !$user->two_factor_confirmed_at) {
-            $request->session()->forget(['auth.two_factor_user_id', 'auth.two_factor_remember']);
+        $started = (int) $request->session()->get('auth.two_factor_started_at', 0);
+        if (!$user || !$user->canUseSso() || !$user->two_factor_confirmed_at
+            || $started <= 0 || time() - $started > 300) {
+            $request->session()->forget(['auth.two_factor_user_id', 'auth.two_factor_remember', 'auth.two_factor_started_at']);
 
             return redirect()->route('login');
         }
@@ -64,7 +66,7 @@ class TwoFactorChallengeController extends Controller
         }
 
         $remember = (bool) $request->session()->pull('auth.two_factor_remember', false);
-        $request->session()->forget('auth.two_factor_user_id');
+        $request->session()->forget(['auth.two_factor_user_id', 'auth.two_factor_started_at']);
 
         Auth::login($user, $remember);
         $request->session()->regenerate();
