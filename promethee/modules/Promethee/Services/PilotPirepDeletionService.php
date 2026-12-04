@@ -71,6 +71,8 @@ class PilotPirepDeletionService
         ];
 
         DB::transaction(function () use ($pirep, $user, $snapshot, $operationId) {
+            $pirep = Pirep::query()->lockForUpdate()->findOrFail($pirep->id);
+            abort_unless($this->canDelete($pirep, $user), 409, 'Le PIREP a changé d’état.');
             // Promethee-owned rows are not all covered by phpVMS' core
             // PirepService, so remove them explicitly before the PIREP.
             if (Schema::hasTable('promethee_telemetry')) {
