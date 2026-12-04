@@ -222,25 +222,14 @@
     await runCall('/api/open-external', { url });
   };
 
-  const submitWorker = payload => {
-    const popup = window.open('about:blank', 'HermesMinitelSimBrief', 'width=900,height=720');
-    if (!popup) throw new Error('AUTORISEZ LA FENETRE SIMBRIEF');
-    const form = document.createElement('form');
-    form.method = 'GET';
-    form.action = payload.worker_url;
-    form.target = 'HermesMinitelSimBrief';
-    form.style.display = 'none';
+  const submitWorker = async payload => {
+    const worker = new URL(payload.worker_url);
+    if (worker.origin !== 'https://www.simbrief.com' || worker.pathname !== '/ofp/ofp.loader.api.php')
+      throw new Error('ADRESSE SIMBRIEF INVALIDE');
     Object.entries(payload.parameters || {}).forEach(([name, value]) => {
-      if (value === null || value === undefined || value === '') return;
-      const input = document.createElement('input');
-      input.type = 'hidden';
-      input.name = name;
-      input.value = String(value);
-      form.appendChild(input);
+      if (value !== null && value !== undefined && value !== '') worker.searchParams.set(name, String(value));
     });
-    document.body.appendChild(form);
-    form.submit();
-    form.remove();
+    await openExternal(worker.href);
   };
 
   const registerPages = () => {
@@ -1109,7 +1098,7 @@
         const payload = await runCall(path('/simbrief/session'), planningPayload());
         hm.simbriefState = payload.state;
         try { sessionStorage.setItem('hermes-minitel-simbrief-' + opRef(), payload.state); } catch {}
-        submitWorker(payload);
+        await submitWorker(payload);
         setResult('SIMBRIEF COMPAGNIE', 'GENERATION OUVERTE', 'TERMINEZ PUIS CHOISISSEZ IMPORTER');
         return show(terminalSession.go('result'), true);
       }
