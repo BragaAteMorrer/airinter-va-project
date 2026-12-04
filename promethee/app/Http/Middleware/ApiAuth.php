@@ -13,7 +13,6 @@ use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 
 class ApiAuth implements Middleware
 {
@@ -32,8 +31,10 @@ class ApiAuth implements Middleware
         $user = null;
         $authContext = ['provider' => 'api_key', 'sso' => false];
 
-        if (Str::startsWith($authorization, 'Bearer ')) {
-            $token = trim(Str::after($authorization, 'Bearer '));
+        if (preg_match('/^Bearer(?:\s|$)/i', $authorization)) {
+            // Explicit bearer credentials must never fall back to an API key.
+            $api_key = null;
+            $token = trim(substr($authorization, 6));
             if ($token !== '') {
                 $tokenRecord = DB::table('acars_access_tokens')
                     ->where('token_hash', hash('sha256', $token))
