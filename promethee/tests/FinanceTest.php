@@ -907,6 +907,34 @@ final class FinanceTest extends TestCase
     /**
      * @throws Exception
      */
+    public function test_advanced_fuel_uses_previous_accepted_flight_even_when_current_is_not_accepted(): void
+    {
+        $this->updateSetting('pireps.advanced_fuel', true);
+        [$user, $pirep] = $this->createFullPirep();
+        $pirep->submitted_at = '2026-01-02 12:00:00';
+        $pirep->save();
+        $user->airline->initJournal(setting('units.currency', 'USD'));
+        $pirep->unsetRelation('airline');
+
+        $previous = Pirep::factory()->create([
+            'aircraft_id' => $pirep->aircraft_id,
+            'user_id' => $user->id,
+            'airline_id' => $pirep->airline_id,
+            'state' => \App\Models\Enums\PirepState::ACCEPTED,
+            'status' => \App\Models\Enums\PirepStatus::ARRIVED,
+            'submitted_at' => '2026-01-01 12:00:00',
+            'block_fuel' => 10,
+            'fuel_used' => 5,
+        ]);
+
+        $this->financeSvc->deleteFinancesForPirep($pirep);
+        $this->financeSvc->payFuelCosts($pirep);
+        $transactions = app(JournalRepository::class)->getAllForObject($pirep);
+        $expected = Money::createFromAmount(max(0, $pirep->block_fuel->internal()
+            - ($previous->block_fuel->internal() - $previous->fuel_used->internal())) * 10);
+        $this->assertEquals($expected->getAmount(), $transactions['debits']->getAmount());
+    }
+
     public function test_pirep_finances(): void
     {
         $journalRepo = app(JournalRepository::class);
