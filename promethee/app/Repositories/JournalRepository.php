@@ -8,6 +8,7 @@ use App\Models\JournalTransaction;
 use App\Support\Money;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 use Prettus\Repository\Contracts\CacheableInterface;
 use Prettus\Repository\Traits\CacheableRepository;
 use Prettus\Validator\Exceptions\ValidatorException;
@@ -118,15 +119,13 @@ class JournalRepository extends Repository implements CacheableInterface
             $attrs['ref_model_id'] = $reference->id;
         }
 
-        try {
+        return DB::transaction(function () use ($journal, $attrs) {
+            Journal::query()->lockForUpdate()->findOrFail($journal->getKey());
             $transaction = $this->create($attrs);
-        } catch (ValidatorException $e) {
-            throw $e;
-        }
+            $journal->refresh();
 
-        $journal->refresh();
-
-        return $transaction;
+            return $transaction;
+        });
     }
 
     /**
