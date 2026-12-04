@@ -16,6 +16,8 @@ permissions:
   contents: read
 jobs:
   resolve:
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -58,3 +60,32 @@ jobs:
             ${{ matrix.application }}/composer.json
             ${{ matrix.application }}/composer.lock
           if-no-files-found: error
+
+  integrate-argos:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feat/lot19-infrastructure-release-gates'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/lot19-infrastructure-release-gates
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          extensions: mbstring, pdo_sqlite, intl, bcmath, simplexml, zip, openssl, curl, gd
+      - name: Resolve and audit Argos lock
+        working-directory: airinter-id
+        run: |
+          composer update laravel/framework phpseclib/phpseclib 'symfony/*' web-auth/webauthn-lib --with-all-dependencies --no-install --no-scripts --no-plugins --no-interaction
+          composer validate --strict --no-check-publish
+          composer audit --locked --no-dev
+      - name: Commit only audited lock
+        run: |
+          git add airinter-id/composer.lock
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'fix(lot19.2): update Argos audited dependency lock'
+          git push origin HEAD:feat/lot19-infrastructure-release-gates
