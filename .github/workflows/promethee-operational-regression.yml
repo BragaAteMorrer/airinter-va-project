@@ -1,0 +1,73 @@
+name: Promethee operational regression
+
+on:
+  pull_request:
+    paths:
+      - 'promethee/app/**'
+      - 'promethee/modules/Promethee/**'
+      - 'promethee/tests/**'
+      - 'promethee/composer.*'
+      - '.github/workflows/promethee-operational-regression.yml'
+  push:
+    branches: [master, main]
+    paths:
+      - 'promethee/app/**'
+      - 'promethee/modules/Promethee/**'
+      - 'promethee/tests/**'
+      - 'promethee/composer.*'
+      - '.github/workflows/promethee-operational-regression.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite:
+          - FinanceTest
+          - MoneyTest
+          - PrometheeAccountingCurrencyTest
+          - BidTest
+          - CronTest
+          - AcarsTest
+          - HermesOperationLifecycleTest
+          - PrometheeAirframeMaintenanceTest
+          - PrometheeEngineMaintenanceTest
+          - FleetTransferAdminTest
+          - PrometheeFleetBaseQuotaTest
+          - PrometheeMissionReservationTest
+          - PrometheeEmergencyFerryTest
+          - ArgosAcarsIdentityTest
+    defaults:
+      run:
+        working-directory: promethee
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: memory
+      CACHE_DRIVER: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          extensions: json, mbstring, simplexml, bcmath, pdo, pdo_sqlite, intl, zip
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Execute regression suite
+        run: vendor/bin/phpunit tests/${{ matrix.suite }}.php --log-junit /tmp/promethee-regression.xml
+      - name: Upload regression results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: promethee-${{ matrix.suite }}
+          path: /tmp/promethee-regression.xml
+          if-no-files-found: warn
