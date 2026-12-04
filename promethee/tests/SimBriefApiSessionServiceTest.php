@@ -54,4 +54,25 @@ final class SimBriefApiSessionServiceTest extends TestCase
         $sessions->forget($state);
         $this->assertFalse($sessions->complete($state, '1234567890_ABCD123456'));
     }
+
+    public function test_session_lock_rejects_concurrent_access_and_releases_after_failure(): void
+    {
+        $sessions = app(SimBriefApiSessionService::class);
+        $state = $sessions->create(42, 'OP_TEST', 'FLIGHT_TEST', 'AIRCRAFT_TEST', 'STATIC_TEST', 'OFP_12345')['state'];
+        $sessions->withSessionLock($state, function () use ($sessions, $state) {
+            try {
+                $sessions->complete($state, 'OFP_12345');
+                $this->fail('Concurrent callback must be rejected');
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+                $this->assertSame(409, $exception->getStatusCode());
+            }
+        });
+        try {
+            $sessions->withSessionLock($state, fn () => throw new \RuntimeException('test failure'));
+            $this->fail('Expected failure');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('test failure', $exception->getMessage());
+        }
+        $this->assertTrue($sessions->complete($state, 'OFP_12345'));
+    }
 }

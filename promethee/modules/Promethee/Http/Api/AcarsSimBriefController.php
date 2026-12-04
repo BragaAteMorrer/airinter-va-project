@@ -229,6 +229,17 @@ class AcarsSimBriefController extends Controller
             'ofp_id' => ['nullable', 'string', 'max:100', 'regex:/^[A-Za-z0-9_-]+$/', 'required_without:state'],
         ]);
 
+        $state = $attrs['state'] ?? null;
+        if ($state !== null) {
+            return $this->apiSessions->withSessionLock($state, fn () =>
+                $this->importResolved($request, $flight_id, $attrs));
+        }
+
+        return $this->importResolved($request, $flight_id, $attrs);
+    }
+
+    private function importResolved(Request $request, string $flight_id, array $attrs): JsonResponse
+    {
         $resolved = $this->resolver->resolveFlightAircraft(
             $flight_id,
             $attrs['aircraft_id'],

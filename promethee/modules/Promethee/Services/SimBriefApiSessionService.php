@@ -59,7 +59,23 @@ class SimBriefApiSessionService
         return $session && (int) ($session['user_id'] ?? 0) === $userId ? $session : null;
     }
 
+    public function withSessionLock(string $state, callable $action): mixed
+    {
+        $lock = Cache::lock($this->key($state).':lock', 120);
+        abort_unless($lock->get(), 409, 'Une opération SimBrief est déjà en cours pour cette session.');
+        try {
+            return $action();
+        } finally {
+            $lock->release();
+        }
+    }
+
     public function complete(string $state, string $ofpId): bool
+    {
+        return $this->withSessionLock($state, fn () => $this->completeLocked($state, $ofpId));
+    }
+
+    private function completeLocked(string $state, string $ofpId): bool
     {
         $session = $this->find($state);
         if (!$session) {
