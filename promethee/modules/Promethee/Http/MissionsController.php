@@ -60,17 +60,20 @@ public function missions(Request $r, RegionalOperationsService $regionalOperatio
     }
 
 public function cancelMissionReservation(int $id, Request $r) {
-        $booking = DB::table('promethee_mission_bookings')
-            ->where('mission_id', $id)
-            ->where('user_id', $r->user()->id)
-            ->where('status', 'reserved')
-            ->first();
-
-        abort_unless($booking, 404, 'Aucune réservation active pour cette mission.');
-
-        DB::transaction(function () use ($booking, $id, $r) {
+        DB::transaction(function () use ($id, $r) {
             $mission = DB::table('promethee_missions')->where('id', $id)->lockForUpdate()->first();
             abort_unless($mission, 404);
+
+            // Re-read the reservation under the same mission lock used for booking.
+            // A concurrent cancellation must not remove a newer bid.
+            $booking = DB::table('promethee_mission_bookings')
+                ->where('mission_id', $id)
+                ->where('user_id', $r->user()->id)
+                ->where('status', 'reserved')
+                ->lockForUpdate()
+                ->first();
+
+            abort_unless($booking, 404, 'Aucune réservation active pour cette mission.');
             if ($mission->flight_id) {
                 $ferry = app(\Modules\Promethee\Services\AirframeEmergencyFerryService::class)
                     ->privateFlightState((string) $mission->flight_id);
