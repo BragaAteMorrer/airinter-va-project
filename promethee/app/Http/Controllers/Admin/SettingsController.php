@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Contracts\Controller;
+use App\Models\JournalTransaction;
 use App\Models\Setting;
 use App\Services\FinanceService;
 use Igaster\LaravelTheme\Facades\Theme;
@@ -79,6 +80,22 @@ class SettingsController extends Controller
      */
     public function update(Request $request): RedirectResponse
     {
+        // A currency change is not an exchange-rate conversion. Never relabel existing money.
+        $currencySetting = Setting::where('key', 'units.currency')->first();
+        $currencyChanged = false;
+        if ($currencySetting && $request->has($currencySetting->id)) {
+            $requested = $request->input($currencySetting->id);
+            $currencyChanged = is_string($requested) && $requested !== $currencySetting->value;
+            if (!is_string($requested) || !array_key_exists($requested, $this->getCurrencyList())) {
+                return redirect('/admin/settings')->withErrors(['currency' => 'Invalid accounting currency.']);
+            }
+            if ($currencyChanged && JournalTransaction::query()->exists()) {
+                return redirect('/admin/settings')->withErrors([
+                    'currency' => 'Accounting currency cannot be changed while journal entries exist. A dedicated migration is required.',
+                ]);
+            }
+        }
+
         $clearSecrets = (array) $request->input('_clear_secret', []);
 
         foreach ($request->post() as $id => $value) {
@@ -114,7 +131,9 @@ class SettingsController extends Controller
             Cache::forget($cache['key'].$setting->key);
         }
 
-        $this->financeSvc->changeJournalCurrencies();
+        if ($currencyChanged) {
+            $this->financeSvc->changeJournalCurrencies();
+        }
 
         flash('Settings saved!');
 
