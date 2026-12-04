@@ -13,6 +13,7 @@ use App\Models\Pirep;
 use App\Models\SimBrief;
 use App\Models\User;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class BidService extends Service
@@ -125,72 +126,90 @@ class BidService extends Service
      */
     public function addBid(Flight $flight, User $user, ?Aircraft $aircraft = null)
     {
-        // Get all of the bids for this user. See if they're allowed to have multiple
-        // bids
-        $bid_count = Bid::where(['user_id' => $user->id])->count();
-        if ($bid_count > 0 && setting('bids.allow_multiple_bids') === false) {
-            throw new UserBidLimit($user);
-        }
-
-        if (setting('bids.block_aircraft') && $aircraft) {
-            $ac_bid_count = Bid::where(['aircraft_id' => $aircraft->id])->count();
-            if ($ac_bid_count > 0) {
-                throw new BidExistsForAircraft($aircraft);
-            }
-        }
-
-        // Get all of the bids for this flight
-        $bids = Bid::where(['flight_id' => $flight->id])->get();
-        if ($bids->count() > 0) {
-            // Does the flight have a bid set?
-            if ($flight->has_bid === false) {
-                $flight->has_bid = true;
-                $flight->save();
+        $bid = DB::transaction(function () use ($flight, $user, $aircraft) {
+            // Lock stable parent rows even when no reservation exists yet.
+            User::query()->lockForUpdate()->findOrFail($user->getKey());
+            $flight = Flight::query()->lockForUpdate()->findOrFail($flight->getKey());
+            if ($aircraft) {
+                $aircraft = Aircraft::query()->lockForUpdate()->findOrFail($aircraft->getKey());
             }
 
-            // Check all the bids for one of this user
-            foreach ($bids as $bid) {
-                if ($bid->user_id === $user->id) {
-                    Log::info('Bid exists, user='.$user->ident.', flight='.$flight->id);
+            // Return an existing reservation before checking exclusivity or limits.
+            $existing = Bid::where(['user_id' => $user->id, 'flight_id' => $flight->id])->first();
+            if ($existing) {
+                return $this->getBid($user, $existing->id);
+            }
 
-                    return $bid;
+            // Get all of the bids for this user. See if they're allowed to have multiple
+            // bids
+            $bid_count = Bid::where(['user_id' => $user->id])->count();
+            if ($bid_count > 0 && setting('bids.allow_multiple_bids') === false) {
+                throw new UserBidLimit($user);
+            }
+
+            if (setting('bids.block_aircraft') && $aircraft) {
+                $ac_bid_count = Bid::where(['aircraft_id' => $aircraft->id])->count();
+                if ($ac_bid_count > 0) {
+                    throw new BidExistsForAircraft($aircraft);
                 }
             }
 
-            // Check if the flight should be blocked off
-            if (setting('bids.disable_flight_on_bid') === true) {
-                throw new BidExistsForFlight($flight);
+            // Get all of the bids for this flight
+            $bids = Bid::where(['flight_id' => $flight->id])->get();
+            if ($bids->count() > 0) {
+                // Does the flight have a bid set?
+                if ($flight->has_bid === false) {
+                    $flight->has_bid = true;
+                    $flight->save();
+                }
+
+                // Check all the bids for one of this user
+                foreach ($bids as $bid) {
+                    if ($bid->user_id === $user->id) {
+                        Log::info('Bid exists, user='.$user->ident.', flight='.$flight->id);
+
+                        return $bid;
+                    }
+                }
+
+                // Check if the flight should be blocked off
+                if (setting('bids.disable_flight_on_bid') === true) {
+                    throw new BidExistsForFlight($flight);
+                }
+
+                // This is already controlled above at line 114 with user bid count,
+                // To prevent or allow multiple bids. Should not be here at all
+                if (setting('bids.allow_multiple_bids') === false) {
+                    // throw new BidExistsForFlight($flight);
+                }
+            } else {
+                /* @noinspection NestedPositiveIfStatementsInspection */
+                if ($flight->has_bid === true) {
+                    Log::info('Bid exists, flight='.$flight->id.'; no entry in bids table, cleaning up');
+                }
             }
 
-            // This is already controlled above at line 114 with user bid count,
-            // To prevent or allow multiple bids. Should not be here at all
-            if (setting('bids.allow_multiple_bids') === false) {
-                // throw new BidExistsForFlight($flight);
+            if (setting('bids.block_aircraft') && $aircraft) {
+                $bid = Bid::firstOrCreate([
+                    'user_id'     => $user->id,
+                    'flight_id'   => $flight->id,
+                    'aircraft_id' => $aircraft->id,
+                ]);
+            } else {
+                $bid = Bid::firstOrCreate([
+                    'user_id'   => $user->id,
+                    'flight_id' => $flight->id,
+                ]);
             }
-        } else {
-            /* @noinspection NestedPositiveIfStatementsInspection */
-            if ($flight->has_bid === true) {
-                Log::info('Bid exists, flight='.$flight->id.'; no entry in bids table, cleaning up');
-            }
-        }
 
-        if (setting('bids.block_aircraft') && $aircraft) {
-            $bid = Bid::firstOrCreate([
-                'user_id'     => $user->id,
-                'flight_id'   => $flight->id,
-                'aircraft_id' => $aircraft->id,
-            ]);
-        } else {
-            $bid = Bid::firstOrCreate([
-                'user_id'   => $user->id,
-                'flight_id' => $flight->id,
-            ]);
-        }
+            $flight->has_bid = true;
+            $flight->save();
 
-        $flight->has_bid = true;
-        $flight->save();
+            return $this->getBid($user, $bid->id);
+        });
+        $flight->refresh();
 
-        return $this->getBid($user, $bid->id);
+        return $bid;
     }
 
     /**
