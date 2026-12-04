@@ -119,15 +119,13 @@ class JournalRepository extends Repository implements CacheableInterface
             $attrs['ref_model_id'] = $reference->id;
         }
 
-        try {
+        return DB::transaction(function () use ($journal, $attrs) {
+            Journal::query()->lockForUpdate()->findOrFail($journal->getKey());
             $transaction = $this->create($attrs);
-        } catch (ValidatorException $e) {
-            throw $e;
-        }
+            $journal->refresh();
 
-        $journal->refresh();
-
-        return $transaction;
+            return $transaction;
+        });
     }
 
     /**

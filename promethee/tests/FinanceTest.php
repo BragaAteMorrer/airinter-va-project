@@ -720,6 +720,23 @@ final class FinanceTest extends TestCase
     /**
      * @throws \Prettus\Validator\Exceptions\ValidatorException
      */
+    public function test_journal_transaction_updates_apply_only_the_net_difference(): void
+    {
+        $journal = Journal::factory()->create();
+        $repo = app(JournalRepository::class);
+        $transaction = $repo->post($journal, Money::createFromAmount(100), null);
+        $transaction->memo = 'Updated memo';
+        $transaction->save();
+        $this->assertEquals(100, $journal->refresh()->balance->getValue());
+
+        $transaction->credit = Money::createFromAmount(150)->getAmount();
+        $transaction->save();
+        $this->assertEquals(150, $journal->refresh()->balance->getValue());
+
+        $transaction->delete();
+        $this->assertEquals(0, $journal->refresh()->balance->getValue());
+    }
+
     public function test_journal_operations(): void
     {
         $journalRepo = app(JournalRepository::class);
