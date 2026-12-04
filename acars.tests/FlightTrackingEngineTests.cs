@@ -267,6 +267,36 @@ public sealed class FlightTrackingEngineTests
         Assert.Contains(resumed.Events, x => x.Type == "PAUSE_ENDED");
     }
 
+    [Fact]
+    public void Missing_altitude_does_not_invent_approach_or_cruise()
+    {
+        var engine = new FlightTrackingEngine();
+        var t = DateTimeOffset.Parse("2026-10-07T20:00:00Z");
+        engine.Restore(FlightPhase.Descent);
+        engine.Process(Snapshot(t, false, 250, 15000, -800, false));
+        var unknown = Snapshot(t.AddSeconds(1), false, 250, 15000, -800, false) with { AltitudeAglFeet = null };
+        Assert.Equal(FlightPhase.Descent, engine.Process(unknown).Phase);
+        engine.Restore(FlightPhase.Climb);
+        engine.Process(Snapshot(t, false, 250, 15000, 800, false));
+        var noVs = Snapshot(t.AddSeconds(1), false, 250, 15000, 0, false) with { VerticalSpeedFeetPerMinute = null };
+        Assert.Equal(FlightPhase.Climb, engine.Process(noVs).Phase);
+    }
+
+    [Fact]
+    public void Unknown_ground_contact_cannot_confirm_landing()
+    {
+        var engine = new FlightTrackingEngine();
+        var t = DateTimeOffset.Parse("2026-10-07T20:00:00Z");
+        engine.Restore(FlightPhase.Final);
+        engine.Process(Snapshot(t, false, 130, 20, -200, false));
+        engine.Process(Snapshot(t.AddSeconds(1), true, 120, 0, -180, false));
+        engine.Process(Snapshot(t.AddSeconds(7), true, 80, 0, 0, false) with { OnGround = null });
+        var returned = engine.Process(Snapshot(t.AddSeconds(10), true, 50, 0, 0, false));
+        Assert.DoesNotContain(returned.Events, x => x.Type == "ON");
+        var confirmed = engine.Process(Snapshot(t.AddSeconds(18), true, 20, 0, 0, false));
+        Assert.Single(confirmed.Events, x => x.Type == "ON");
+    }
+
     private static void Add(TrackingDecision decision, List<FlightEvent> events) => events.AddRange(decision.Events);
 
     private static AircraftSnapshot Snapshot(
