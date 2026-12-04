@@ -71,6 +71,7 @@ class TelemetryController extends Controller
         ] as $field) $rules['samples.*.'.$field]='nullable|boolean';
         $data = $request->validate($rules);
         $inserted = 0;
+        $accepted = [];
         $id = $pirep->id;
         $lastTelemetryAt = DB::table('promethee_telemetry')
             ->where('pirep_id', $id)
@@ -81,19 +82,25 @@ class TelemetryController extends Controller
             ->where('payload', 'like', '%"phase":"IN"%')
             ->exists();
 
-        DB::transaction(function () use ($data,$id,&$inserted) {
+        DB::transaction(function () use ($data,$id,&$inserted,&$accepted) {
+            $locked = Pirep::query()->lockForUpdate()->findOrFail($id);
+            abort_if((int) $locked->state !== \App\Models\Enums\PirepState::IN_PROGRESS || $locked->submitted_at !== null, 409, 'Ce PIREP ne peut plus recevoir de télémétrie.');
             foreach ($data['samples'] as $s) {
                 $date = Carbon::parse($s['recorded_at'])->utc();
                 abort_if($date->isAfter(now()->addMinutes(5)),422,'Date de télémétrie future.');
                 $sampleId=$s['sample_id'];unset($s['sample_id'],$s['recorded_at']);
-                $inserted += DB::table('promethee_telemetry')->insertOrIgnore([
+                $count = DB::table('promethee_telemetry')->insertOrIgnore([
                     'pirep_id'=>$id,'sample_id'=>$sampleId,'recorded_at'=>$date,'payload'=>json_encode($s),'created_at'=>now(),'updated_at'=>now(),
                 ]);
+                $inserted += $count;
+                if ($count > 0) {
+                    $accepted[] = $s + ['recorded_at' => $date->toIso8601String()];
+                }
             }
         });
 
         $maintenanceHold = null;
-        $severeLoadSample = collect($data['samples'])
+        $severeLoadSample = collect($accepted)
             ->filter(fn ($sample) =>
                 ($sample['on_ground'] ?? null) === false
                 && is_numeric($sample['g_force'] ?? null)
@@ -137,7 +144,7 @@ class TelemetryController extends Controller
         if (!$hadTelemetry && $inserted > 0) {
             logger()->info('hermes_operation_transition', ['transition' => 'START'] + $transitionContext);
         } elseif ($hadTelemetry && $inserted > 0 && $lastTelemetryAt) {
-            $firstIncoming = collect($data['samples'])
+            $firstIncoming = collect($accepted)
                 ->map(fn ($sample) => Carbon::parse($sample['recorded_at'])->utc())
                 ->sort()
                 ->first();
@@ -147,7 +154,7 @@ class TelemetryController extends Controller
             }
         }
 
-        $arrivedInBatch = collect($data['samples'])->contains(
+        $arrivedInBatch = collect($accepted)->contains(
             fn ($sample) => strtoupper((string) ($sample['phase'] ?? '')) === 'IN'
         );
         if (!$hadArrival && $arrivedInBatch) {
