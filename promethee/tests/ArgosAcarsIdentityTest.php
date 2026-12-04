@@ -218,4 +218,54 @@ final class ArgosAcarsIdentityTest extends TestCase
         $this->postJson('/api/acars/argos', ['access_token' => 'outage-token'])->assertStatus(502);
         $this->assertSame(0, DB::table('acars_access_tokens')->where('auth_provider', 'argos')->count());
     }
+
+    public function test_upstream_revocation_blocks_operations_without_deleting_reservations(): void
+    {
+        $pilot = User::factory()->create(['state' => UserState::ACTIVE]);
+        $token = $this->exchangeForPilot($pilot);
+        $headers = ['Authorization' => 'Bearer '.$token];
+        $this->getJson('/api/v1/operations', $headers)->assertOk();
+        $before = DB::table('bids')->where('user_id', $pilot->id)->count();
+
+        Http::fake(['https://argos.airinter-va.org/api/v1/hermes/session' => Http::response([], 401)]);
+        $this->getJson('/api/v1/operations', $headers)->assertUnauthorized();
+        $this->assertNotNull(DB::table('acars_access_tokens')
+            ->where('token_hash', hash('sha256', $token))->value('revoked_at'));
+        $this->assertSame($before, DB::table('bids')->where('user_id', $pilot->id)->count());
+    }
+
+    public function test_temporary_argos_failure_does_not_permanently_revoke_session(): void
+    {
+        $pilot = User::factory()->create(['state' => UserState::ACTIVE]);
+        Http::fake(['https://argos.airinter-va.org/api/v1/hermes/session' => Http::sequence()
+            ->push(['sub' => 'recovery-pilot', 'state' => 'active',
+                'identities' => [['provider' => 'promethee', 'id' => (string) $pilot->id]]], 200)
+            ->push([], 503)
+            ->push(['sub' => 'recovery-pilot', 'state' => 'active',
+                'identities' => [['provider' => 'promethee', 'id' => (string) $pilot->id]]], 200)]);
+        $token = $this->postJson('/api/acars/argos', ['access_token' => 'recovery-token'])
+            ->assertOk()->json('data.access_token');
+        $headers = ['Authorization' => 'Bearer '.$token];
+        $this->getJson('/api/v1/me', $headers)->assertStatus(503);
+        $this->assertNull(DB::table('acars_access_tokens')
+            ->where('token_hash', hash('sha256', $token))->value('revoked_at'));
+        $this->getJson('/api/v1/me', $headers)->assertOk()->assertJsonPath('data.id', $pilot->id);
+    }
+
+    public function test_active_session_refreshes_network_profile(): void
+    {
+        $pilot = User::factory()->create(['state' => UserState::ACTIVE, 'vatsim_id' => '111111', 'ivao_id' => '222222']);
+        $payload = ['sub' => 'profile-pilot', 'state' => 'active',
+            'identities' => [['provider' => 'promethee', 'id' => (string) $pilot->id]]];
+        Http::fake(['https://argos.airinter-va.org/api/v1/hermes/session' => Http::sequence()
+            ->push($payload, 200)
+            ->push($payload + ['pilot_profile' => ['vatsim_id' => '333333', 'ivao_id' => null]], 200)]);
+        $token = $this->postJson('/api/acars/argos', ['access_token' => 'profile-token'])
+            ->assertOk()->json('data.access_token');
+        $this->getJson('/api/v1/me', ['Authorization' => 'Bearer '.$token])->assertOk()
+            ->assertJsonPath('data.network_ids.vatsim_cid', '333333')
+            ->assertJsonPath('data.network_ids.ivao_vid', null);
+        $this->assertSame('333333', (string) $pilot->fresh()->vatsim_id);
+        $this->assertNull($pilot->fresh()->ivao_id);
+    }
 }
