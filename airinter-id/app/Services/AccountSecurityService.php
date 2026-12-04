@@ -62,17 +62,20 @@ class AccountSecurityService
     public function consumeRecoveryCode(User $user, string $code): bool
     {
         $code = strtoupper(trim($code));
-        $codes = (array) ($user->two_factor_recovery_codes ?? []);
+        return DB::transaction(function () use ($user, $code) {
+            $fresh = User::query()->lockForUpdate()->findOrFail($user->id);
+            $codes = (array) ($fresh->two_factor_recovery_codes ?? []);
+            foreach ($codes as $index => $hash) {
+                if (Hash::check($code, $hash)) {
+                    unset($codes[$index]);
+                    $fresh->forceFill(['two_factor_recovery_codes' => array_values($codes)])->save();
+                    $user->refresh();
 
-        foreach ($codes as $index => $hash) {
-            if (Hash::check($code, $hash)) {
-                unset($codes[$index]);
-                $user->forceFill(['two_factor_recovery_codes' => array_values($codes)])->save();
-
-                return true;
+                    return true;
+                }
             }
-        }
 
-        return false;
+            return false;
+        });
     }
 }
