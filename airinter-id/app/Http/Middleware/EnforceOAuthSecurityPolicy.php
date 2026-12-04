@@ -10,6 +10,9 @@ use App\Services\TokenSecurityService;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use App\Models\OauthTokenFamily;
+use App\Models\OauthRefreshTokenLineage;
 use Laravel\Passport\Passport;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -41,11 +44,23 @@ class EnforceOAuthSecurityPolicy
                 return $failure;
             }
 
+            return DB::transaction(function () use ($request, $next) {
             $refreshLineage = null;
             if ((string) $request->input('grant_type') === 'refresh_token') {
                 $presented = (string) $request->input('refresh_token');
                 if ($presented !== '') {
                     $refreshLineage = $this->tokenSecurity->inspectRefreshToken($presented);
+
+                    if ($refreshLineage) {
+                        $family = OauthTokenFamily::query()->lockForUpdate()->findOrFail($refreshLineage->family_id);
+                        $refreshLineage = OauthRefreshTokenLineage::query()->lockForUpdate()->findOrFail($refreshLineage->id);
+                        $refreshLineage->setRelation('family', $family);
+                        $clientId = (string) ($request->input('client_id') ?: $request->getUser());
+                        if ((string) $family->client_id !== $clientId || $family->status !== 'active'
+                            || !User::query()->find($family->user_id)?->canUseSso()) {
+                            return $this->oauthError('invalid_grant', 'Refresh token family is unavailable.');
+                        }
+                    }
 
                     if ($refreshLineage && $refreshLineage->status !== 'active') {
                         $this->tokenSecurity->handleReuse($refreshLineage);
@@ -62,6 +77,7 @@ class EnforceOAuthSecurityPolicy
             $response = $this->trackTokenSecurity($request, $response, $refreshLineage);
 
             return $this->appendIdTokenWhenRequired($request, $response);
+            });
         }
 
         return $next($request);
@@ -133,7 +149,7 @@ class EnforceOAuthSecurityPolicy
         }
 
         if (!$client) {
-            return null;
+            return $this->oauthError('invalid_client', 'Unknown or revoked OAuth client.', 401);
         }
 
         $definition = $this->policy->definitionForClientName((string) $client->name);
@@ -143,6 +159,10 @@ class EnforceOAuthSecurityPolicy
 
         if (!in_array($grantType, $this->policy->allowedGrantTypes($definition), true)) {
             return $this->oauthError('unauthorized_client', 'This grant type is not permitted for this client.');
+        }
+
+        if ($this->policy->disallowedScopes($definition, $request->input('scope')) !== []) {
+            return $this->oauthError('invalid_scope', 'The requested scope is not allowed for this client.');
         }
 
         if ($grantType === 'authorization_code' && $this->policy->pkceIsRequired($definition)) {
@@ -200,8 +220,12 @@ class EnforceOAuthSecurityPolicy
         $user = $userId !== null ? User::query()->find($userId) : null;
         $clientId = (string) ($request->input('client_id') ?: $request->getUser());
 
-        if (!$user || $clientId === '') {
-            return $response;
+        if (!$user || !$user->canUseSso() || $clientId === '') {
+            if ($accessTokenId) {
+                DB::table('oauth_access_tokens')->where('id', $accessTokenId)->update(['revoked' => true]);
+                DB::table('oauth_refresh_tokens')->where('access_token_id', $accessTokenId)->update(['revoked' => true]);
+            }
+            return $this->oauthError('invalid_grant', 'Account is unavailable.');
         }
 
         if ((string) $request->input('grant_type') === 'authorization_code') {

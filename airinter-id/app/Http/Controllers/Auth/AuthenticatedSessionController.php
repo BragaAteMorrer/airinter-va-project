@@ -77,6 +77,8 @@ class AuthenticatedSessionController extends Controller
             $canBypassMfa = $trustedDevice && $assessment['allow_trusted_device_bypass'];
 
             if (!$canBypassMfa) {
+                $request->session()->regenerate();
+                $request->session()->put('auth.two_factor_started_at', time());
                 $request->session()->put('auth.two_factor_user_id', $user->id);
                 $request->session()->put('auth.two_factor_remember', $request->boolean('remember'));
                 $request->session()->put('auth.trusted_device_candidate', $trustedDevice?->id);
