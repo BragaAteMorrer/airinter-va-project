@@ -1072,6 +1072,26 @@ final class HermesOperationLifecycleTest extends TestCase
         $this->assertNotContains($fx['operation_id'], array_column($this->operations($fx['user']), 'operation_id'));
     }
 
+    public function test_lot18_telemetry_replay_is_idempotent_and_filed_pirep_is_immutable(): void
+    {
+        $fx = $this->operationFixture();
+        $id = $this->prefile($fx);
+        $url = '/api/v1/operations/'.$fx['operation_id'].'/telemetry';
+        $sample = ['sample_id' => (string) Str::uuid(), 'recorded_at' => now()->toIso8601String(), 'phase' => 'CLIMB'];
+        $this->post($url, ['samples' => [$sample]], [], $fx['user'])
+            ->assertOk()->assertJsonPath('data.inserted', 1);
+        $this->post($url, ['samples' => [$sample]], [], $fx['user'])
+            ->assertOk()->assertJsonPath('data.inserted', 0);
+        $this->assertSame(1, DB::table('promethee_telemetry')->where('pirep_id', $id)->count());
+        $this->telemetry($fx, 'IN', now()->addMinute());
+        $this->filePirep($fx['user'], $id)->assertOk();
+        $before = DB::table('promethee_telemetry')->where('pirep_id', $id)->count();
+        $sample['sample_id'] = (string) Str::uuid();
+        $this->post('/api/promethee/pireps/'.$id.'/telemetry', ['samples' => [$sample]], [], $fx['user'])
+            ->assertStatus(409);
+        $this->assertSame($before, DB::table('promethee_telemetry')->where('pirep_id', $id)->count());
+    }
+
     private function operationFixture(bool $assignAircraft = true, bool $createOfp = true): array
     {
         $origin = Airport::factory()->create(['id' => 'H001', 'icao' => 'H001', 'iata' => 'H01']);
