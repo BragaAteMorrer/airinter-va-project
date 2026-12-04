@@ -26,7 +26,7 @@
     <div>
       <span class="eyebrow">MES MISSIONS</span>
       <h2>Réservées pour moi</h2>
-      <p>Vos missions actives sont regroupées ici. Vous pouvez les abandonner avant le vol si nécessaire.</p>
+      <p>Vos missions actives sont regroupées ici. Préparez le vol associé ou abandonnez la mission si nécessaire.</p>
     </div>
     <span class="tag">{{ $myMissions->count() }} active(s)</span>
   </div>
@@ -41,6 +41,11 @@
         <div class="mission-owned-actions">
           @if($mission->mission_type === 'repatriation' && $mission->reward_multiplier)
             <span class="tag">PRIME ×{{ number_format((float) $mission->reward_multiplier, 1, ',', ' ') }}</span>
+          @endif
+          @if($mission->flight_id)
+            <a class="button" href="{{ route('promethee.flights.briefing', $mission->flight_id) }}">Préparer la mission</a>
+          @else
+            <small>Aucun vol associé à cette réservation. Contactez les opérations ou abandonnez la mission.</small>
           @endif
           <form method="post" action="{{ route('promethee.missions.cancel', $mission->id) }}" onsubmit="return confirm('Abandonner cette mission ? Elle redeviendra disponible pour les autres pilotes.');">
             @csrf
