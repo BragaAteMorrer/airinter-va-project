@@ -75,6 +75,7 @@ class ApiAuth implements Middleware
                         if (!$response->successful()) {
                             return response()->json(['error' => ['code' => '503', 'message' => 'Argos temporarily unavailable']], 503);
                         }
+                        $verifier->synchronizeNetworkProfile($user, (array) $response->json());
                     }
                     DB::table('acars_access_tokens')->where('id', $tokenRecord->id)->update([
                         'last_used_at' => now(),
