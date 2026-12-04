@@ -827,6 +827,23 @@ class OperationsV1Controller extends Controller
         ]]);
     }
 
+    public function recoveryPirep(string $pirepId, Request $request)
+    {
+        $pirep = Pirep::query()->where('user_id', $request->user()->id)->findOrFail($pirepId);
+        $filed = $this->pirepLifecycle->isFiled($pirep);
+        $cancelled = $this->pirepLifecycle->isCancelled($pirep);
+        $canResume = !$filed && !$cancelled && $pirep->submitted_at === null
+            && in_array((int) $pirep->state, [PirepState::IN_PROGRESS, PirepState::PAUSED], true)
+            && !$this->pirepLifecycle->isAwaitingFiling($pirep)
+            && $pirep->status !== PirepStatus::ARRIVED;
+
+        return response()->json(['data' => [
+            'pirep_id' => (string) $pirep->id,
+            'filed' => $filed,
+            'can_resume' => $canResume,
+        ]]);
+    }
+
     public function deletePirep(string $pirepId, Request $request)
     {
         $pirep = Pirep::with(['user', 'aircraft', 'flight'])->findOrFail($pirepId);

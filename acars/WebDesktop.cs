@@ -204,8 +204,8 @@ public sealed class PrometheeWindow : Window
     {
         return route switch {
             "/api/status" => Status(), "/api/about" => About(), "/api/login" => await Login(body), "/api/login/argos" => await LoginWithArgos(), "/api/logout" => await Logout(),
-            "/api/start" => Start(body), "/api/pause" => Pause(), "/api/prepare-file" => PrepareFile(), "/api/resume" => Resume(),
-            "/api/recovery" => Recovery(), "/api/recovery/resume" => ResumeRecovery(), "/api/recovery/abandon" => await AbandonPirep(true), "/api/abandon-pirep" => await AbandonPirep(false),
+            "/api/start" => await Start(body), "/api/pause" => Pause(), "/api/prepare-file" => PrepareFile(), "/api/resume" => await Resume(),
+            "/api/recovery" => Recovery(), "/api/recovery/resume" => await ResumeRecovery(), "/api/recovery/abandon" => await AbandonPirep(true), "/api/abandon-pirep" => await AbandonPirep(false),
             "/api/sync" => new { sent=await telemetry.SyncNow() }, "/api/report" => Report(), "/api/review" => recorder.GetReview() ?? throw new InvalidOperationException("Aucun vol en cours."), "/api/capabilities" => sim.AircraftCapabilities ?? throw new InvalidOperationException("Aucun profil de capacités avion disponible."), "/api/file" => await File(body),
             "/api/history" => recorder.History, "/api/diagnostics" => Diagnostics(), "/api/update/check" => await CheckUpdateStatusAsync(), "/api/open-external" => OpenExternal(body),
             _ => throw new InvalidOperationException("Commande ACARS inconnue.") };
@@ -533,7 +533,7 @@ public sealed class PrometheeWindow : Window
         recorder.ApplyRemoteConfiguration(configuration);
         return configuration;
     }
-    private object Start(JsonElement? body) {
+    private async Task<object> Start(JsonElement? body) {
         var snapshot = sim.LatestSnapshot ?? throw new InvalidOperationException("Le simulateur n’est pas encore connecté.");
         if (snapshot.OnGround != true)
             throw new InvalidOperationException("START FLIGHT refusé : l’avion doit être au sol.");
@@ -556,21 +556,14 @@ public sealed class PrometheeWindow : Window
                 || string.Equals(existing.OperationId, operationId, StringComparison.Ordinal);
 
             if (samePirep && sameOperation) {
-                try {
-                    recorder.Resume(client.Server);
-                    return new { ok=true, operationId, resumed=true };
-                } catch (InvalidOperationException) when (recorder.RecoveryAvailable) {
-                    // A stale local recovery can survive a server migration or
-                    // development build. Archive it, then reattach below to the
-                    // authoritative PIREP returned by Prométhée.
-                    recorder.AbandonRecovery();
-                }
-            } else if (recorder.RecoveryAvailable) {
-                recorder.AbandonRecovery();
-            } else {
-                throw new InvalidOperationException("Un autre vol Hermès est déjà en cours. Terminez-le avant d’en démarrer un nouveau.");
+                await AssertPirepResumable(existing.PirepId, existing.Server);
+                recorder.Resume(client.Server);
+                return new { ok=true, operationId, resumed=true };
             }
+            throw new InvalidOperationException("Un autre vol Hermès est conservé localement. Utilisez le Recovery Center avant de démarrer un nouveau vol.");
         }
+
+        await AssertPirepResumable(pirepId, client.Server);
 
         string? Metadata(string name) => value.TryGetProperty(name, out var field) && field.ValueKind == JsonValueKind.String ? field.GetString()?.Trim() : null;
         recorder.Start(client.Server, pirepId, snapshot, operationId,
@@ -578,7 +571,7 @@ public sealed class PrometheeWindow : Window
         return new { ok=true, operationId, resumed=false };
     }
     private object Pause() { recorder.Pause(); return new {ok=true}; }
-    private object Resume()
+    private async Task<object> Resume()
     {
         if (!client.Connected) throw new InvalidOperationException("Reconnectez-vous à votre compte Air Inter avant de reprendre.");
         if (sim.LatestSnapshot is null) throw new InvalidOperationException("Le simulateur doit être reconnecté avant de reprendre l’enregistrement.");
@@ -588,6 +581,7 @@ public sealed class PrometheeWindow : Window
             throw new InvalidOperationException("Ce vol est en récupération. Utilisez le Recovery Center pour le reprendre ou l’abandonner.");
         if (recorder.Flight.Recording)
             throw new InvalidOperationException("L’enregistrement ACARS est déjà actif.");
+        await AssertPirepResumable(recorder.Flight.PirepId, recorder.Flight.Server);
         recorder.Resume(client.Server);
         return new {ok=true};
     }
@@ -603,13 +597,26 @@ public sealed class PrometheeWindow : Window
         track = recorder.RecoveryAvailable ? recorder.Track : []
     };
 
-    private object ResumeRecovery()
+    private async Task<object> ResumeRecovery()
     {
         if (!recorder.RecoveryAvailable) throw new InvalidOperationException("Aucun vol interrompu à reprendre.");
         if (!client.Connected) throw new InvalidOperationException("Connectez-vous à votre compte Air Inter avant de reprendre ce vol.");
         if (sim.LatestSnapshot is null) throw new InvalidOperationException("Reconnectez le simulateur avant de reprendre ce vol.");
+        var flight = recorder.Flight ?? throw new InvalidOperationException("Aucun vol local à reprendre.");
+        await AssertPirepResumable(flight.PirepId, flight.Server);
         recorder.Resume(client.Server);
         return new { ok = true, flight = recorder.Flight, simulator = sim.Status };
+    }
+
+    private async Task AssertPirepResumable(string pirepId, string server)
+    {
+        if (!client.Connected || !FlightRecorder.SameServer(server, client.Server))
+            throw new InvalidOperationException("Reconnectez-vous au serveur Prométhée de ce vol.");
+        var state = await client.Send("v1/pireps/" + Uri.EscapeDataString(pirepId) + "/recovery");
+        if (state.ValueKind != JsonValueKind.Object
+            || !state.TryGetProperty("pirep_id", out var id) || id.GetString() != pirepId
+            || !state.TryGetProperty("can_resume", out var allowed) || allowed.ValueKind != JsonValueKind.True)
+            throw new InvalidOperationException("Reprise refusée par Prométhée. Le vol local est conservé ; vérifiez son dépôt ou son statut.");
     }
 
     private async Task<object> AbandonPirep(bool recoveryOnly)

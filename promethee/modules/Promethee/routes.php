@@ -331,6 +331,7 @@ Route::middleware('api')->get('/api/v1/hermes/releases/latest', [HermesReleaseCo
 
 Route::middleware(['api','api.auth'])->prefix('api/v1')->group(function () {
     Route::get('/me', [OperationsV1Controller::class, 'me']);
+    Route::get('/pireps/{pirep}/recovery', [OperationsV1Controller::class, 'recoveryPirep']);
     Route::delete('/pireps/{pirep}', [OperationsV1Controller::class, 'deletePirep']);
     Route::get('/aircraft/{registration}/resolved-profile', [AircraftConfigurationController::class, 'show']);
     Route::get('/me/aircraft-variants', [OperationsV1Controller::class, 'myAircraftVariants']);
