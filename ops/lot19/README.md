@@ -21,3 +21,27 @@ python3 ops/lot19/smoke.py --argos https://argos-staging.example.org --promethee
 Preflight is non-deploying. A successful smoke check only verifies anonymous API rejection, not authenticated user journeys. Existing sessions lacking the encrypted upstream credential must reconnect after lot 18 deployment. Cache eviction or an APP_KEY change may force reauthentication; do not flush cache during active flights without planning.
 
 Rollback: keep services closed, restore prior application commit and compatible dependency lockfiles; if migration is incompatible, restore verified database/storage backup together. Never run destructive rollback automatically. Reconcile PIREPs and journals before reopening.
+
+## Executable acceptance evidence
+
+Verify the encrypted backup against a trusted, separately retained SHA-256 manifest:
+
+```sh
+python3 ops/lot19/verify_backup.py /path/to/backup /path/to/trusted-manifest.json
+python3 ops/lot19/benchmark.py --argos https://argos-staging.example.org --promethee https://promethee-staging.example.org --p95-budget-ms 1000
+```
+
+On an isolated staging host only, restore a sanitized database into a dedicated database named lot19_rehearsal_*, configure the appropriate service to use it and explicitly confirm isolation before running:
+
+```sh
+LOT19_ISOLATED_RESTORE_CONFIRMED=yes php ops/lot19/migration_rehearsal.php promethee lot19_rehearsal_promethee
+LOT19_ISOLATED_RESTORE_CONFIRMED=yes php ops/lot19/migration_rehearsal.php airinter-id lot19_rehearsal_argos
+```
+
+Review schema, application data and rollback separately; migration success alone does not establish restore or rollback success. Complete a private copy of release-evidence.example.json with independently verified evidence, then run:
+
+```sh
+python3 ops/lot19/release_gate.py --revision "$(git rev-parse HEAD)" /path/to/release-evidence.json
+```
+
+The gate checks evidence completeness, not authenticity. A human release owner must verify the underlying evidence. The 1000 ms budget above is an example, not an accepted production SLA.
