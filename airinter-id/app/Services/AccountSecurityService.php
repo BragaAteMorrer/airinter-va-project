@@ -12,39 +12,38 @@ class AccountSecurityService
 {
     public function revokeOtherSecurityContexts(User $user, ?string $currentSessionId = null): void
     {
-        DB::table('sessions')
-            ->where('user_id', $user->id)
-            ->when($currentSessionId, fn ($query) => $query->where('id', '!=', $currentSessionId))
-            ->delete();
-
-        if (DB::getSchemaBuilder()->hasTable('oauth_access_tokens')) {
-            $accessIds = DB::table('oauth_access_tokens')
+        DB::transaction(function () use ($user, $currentSessionId) {
+            $user = User::query()->lockForUpdate()->findOrFail($user->id);
+            $user->forceFill(['remember_token' => \Illuminate\Support\Str::random(60)])->save();
+            $user->trustedDevices()->whereNull('revoked_at')->update(['revoked_at' => now()]);
+            DB::table('sessions')
                 ->where('user_id', $user->id)
-                ->pluck('id');
+                ->when($currentSessionId, fn ($query) => $query->where('id', '!=', $currentSessionId))
+                ->delete();
 
-            DB::table('oauth_access_tokens')
-                ->where('user_id', $user->id)
-                ->where('revoked', false)
-                ->update(['revoked' => true]);
+            if (DB::getSchemaBuilder()->hasTable('oauth_access_tokens')) {
+                $accessIds = DB::table('oauth_access_tokens')
+                    ->where('user_id', $user->id)
+                    ->pluck('id');
 
-            if ($accessIds->isNotEmpty() && DB::getSchemaBuilder()->hasTable('oauth_refresh_tokens')) {
-                DB::table('oauth_refresh_tokens')
-                    ->whereIn('access_token_id', $accessIds->all())
+                DB::table('oauth_access_tokens')
+                    ->where('user_id', $user->id)
                     ->where('revoked', false)
                     ->update(['revoked' => true]);
-            }
-        }
 
-        if (DB::getSchemaBuilder()->hasTable('oauth_token_families')) {
-            DB::table('oauth_token_families')
-                ->where('user_id', $user->id)
-                ->where('status', 'active')
-                ->update([
-                    'status' => 'revoked',
-                    'revoked_at' => now(),
-                    'revoke_reason' => 'account_security_change',
-                ]);
-        }
+                if ($accessIds->isNotEmpty() && DB::getSchemaBuilder()->hasTable('oauth_refresh_tokens')) {
+                    DB::table('oauth_refresh_tokens')
+                        ->whereIn('access_token_id', $accessIds->all())
+                        ->where('revoked', false)
+                        ->update(['revoked' => true]);
+                }
+            }
+
+            if (DB::getSchemaBuilder()->hasTable('oauth_token_families')) {
+                app(TokenSecurityService::class)->revokeAllForUser($user, 'account_security_change');
+
+            }
+        });
     }
 
     public function record(Request $request, User $user, string $type, array $metadata = []): void
