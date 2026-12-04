@@ -935,6 +935,30 @@ final class FinanceTest extends TestCase
         $this->assertEquals($expected->getAmount(), $transactions['debits']->getAmount());
     }
 
+    public function test_failed_finance_rebuild_preserves_existing_entries(): void
+    {
+        [, $pirep] = $this->createFullPirep();
+        $this->financeSvc->processFinancesForPirep($pirep);
+        $query = JournalTransaction::query()
+            ->where('ref_model', Pirep::class)
+            ->where('ref_model_id', $pirep->id);
+        $before = (clone $query)->orderBy('id')->get()->toArray();
+        $this->assertNotEmpty($before);
+
+        \Illuminate\Support\Facades\Event::listen(\App\Events\Fares::class, function () {
+            throw new \RuntimeException('Injected finance rebuild failure');
+        });
+
+        try {
+            $this->financeSvc->processFinancesForPirep($pirep);
+            $this->fail('Expected financial rebuild to fail');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('Injected finance rebuild failure', $exception->getMessage());
+        }
+
+        $this->assertEquals($before, (clone $query)->orderBy('id')->get()->toArray());
+    }
+
     public function test_pirep_finances(): void
     {
         $journalRepo = app(JournalRepository::class);
