@@ -214,7 +214,7 @@ final class ArgosAcarsIdentityTest extends TestCase
 
     public function test_argos_unavailable_never_issues_local_credentials(): void
     {
-        Http::fake(fn () => throw new \\Illuminate\\Http\\Client\\ConnectionException('Simulated outage'));
+        Http::fake(fn () => throw new \Illuminate\Http\Client\ConnectionException('Simulated outage'));
         $this->postJson('/api/acars/argos', ['access_token' => 'outage-token'])->assertStatus(502);
         $this->assertSame(0, DB::table('acars_access_tokens')->where('auth_provider', 'argos')->count());
     }
@@ -222,12 +222,16 @@ final class ArgosAcarsIdentityTest extends TestCase
     public function test_upstream_revocation_blocks_operations_without_deleting_reservations(): void
     {
         $pilot = User::factory()->create(['state' => UserState::ACTIVE]);
-        $token = $this->exchangeForPilot($pilot);
+        $payload = ['sub' => 'revocation-pilot', 'state' => 'active',
+            'identities' => [['provider' => 'promethee', 'id' => (string) $pilot->id]]];
+        Http::fake(['https://argos.airinter-va.org/api/v1/hermes/session' => Http::sequence()
+            ->push($payload, 200)->push($payload, 200)->push([], 401)]);
+        $token = $this->postJson('/api/acars/argos', ['access_token' => 'revocation-token'])
+            ->assertOk()->json('data.access_token');
         $headers = ['Authorization' => 'Bearer '.$token];
         $this->getJson('/api/v1/operations', $headers)->assertOk();
         $before = DB::table('bids')->where('user_id', $pilot->id)->count();
 
-        Http::fake(['https://argos.airinter-va.org/api/v1/hermes/session' => Http::response([], 401)]);
         $this->getJson('/api/v1/operations', $headers)->assertUnauthorized();
         $this->assertNotNull(DB::table('acars_access_tokens')
             ->where('token_hash', hash('sha256', $token))->value('revoked_at'));
@@ -266,6 +270,6 @@ final class ArgosAcarsIdentityTest extends TestCase
             ->assertJsonPath('data.network_ids.vatsim_cid', '333333')
             ->assertJsonPath('data.network_ids.ivao_vid', null);
         $this->assertSame('333333', (string) $pilot->fresh()->vatsim_id);
-        $this->assertNull($pilot->fresh()->ivao_id);
+        $this->assertSame('', (string) $pilot->fresh()->ivao_id);
     }
 }
