@@ -270,8 +270,10 @@ test('Hermès M9 invalidates legacy WebView assets and uses only internal brandi
   const index = fs.readFileSync(path.join(__dirname, '..', '..', 'acars', 'wwwroot', 'index.html'), 'utf8');
   const shell = fs.readFileSync(path.join(__dirname, '..', 'shared', 'minitel', 'minitel-shell.css'), 'utf8');
   const shellJs = fs.readFileSync(path.join(__dirname, '..', 'shared', 'minitel', 'shell.js'), 'utf8');
-  assert.ok(index.includes('/minitel/minitel-shell.css?rev=20261005-m9'));
-  assert.ok(index.includes('/hermes-minitel.js?rev=20261005-m9'));
+  const loader = fs.readFileSync(path.join(__dirname, '..', '..', 'acars', 'wwwroot', 'hermes-minitel-loader.js'), 'utf8');
+  assert.ok(index.includes('/hermes-minitel-loader.js?rev='));
+  assert.ok(loader.includes('/minitel/minitel-shell.css?rev=20261005-m9'));
+  assert.ok(loader.includes('/hermes-minitel.js?rev=20261005-m9'));
   assert.ok(shellJs.includes("data-minitel-generation', 'm9'"));
   assert.ok(!shell.includes('miniPAVI style'));
   assert.ok(shell.includes('AIR INTER · TERMINAL VIDEOTEX'));
