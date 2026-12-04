@@ -414,9 +414,11 @@ public function reserveItinerary(Request $r, \App\Services\BidService $bids)
 
         try {
             DB::transaction(function () use ($flightIds, $origin, $destination, $user, $bids) {
+                \App\Models\User::query()->lockForUpdate()->findOrFail($user->id);
                 $byId = Flight::query()
                     ->with(['airline', 'subfleets'])
                     ->whereIn('id', $flightIds)
+                    ->orderBy('id')
                     ->lockForUpdate()
                     ->get()
                     ->keyBy(fn ($flight) => (string) $flight->id);
@@ -513,7 +515,7 @@ public function flight(string $id) {
     }
 
 public function reserveFlight(string $id, Request $r, \App\Services\BidService $bids) {
-        $flight=Flight::where(['id'=>$id,'active'=>true,'visible'=>true])->firstOrFail();
+        $flight=Flight::where(['id'=>$id,'active'=>true,'visible'=>true])->whereHas('airline', fn ($query) => $query->where('active', true))->firstOrFail();
         abort_unless(app(CompanyAccessService::class)->canAccessAirline($r->user(), (int) $flight->airline_id), 403, 'Cette compagnie n’est pas encore accessible avec votre nombre d’heures de vol.');
 
         $existing = $this->releaseTerminalReservationsForFlight($flight, $r->user());
