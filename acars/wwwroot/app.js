@@ -924,46 +924,37 @@ $('#simbriefBtn').onclick = async event => {
     const session = unwrap(await call(simbriefPath('session'), simBriefPlanningPayload(form)));
     assertFlightContext(expected);
     if (!session.state) throw new Error('Prométhée n’a pas créé de session SimBrief valide.');
-    const popup = window.open('about:blank', 'PrometheeSimBrief', 'width=900,height=720');
-    if (!popup) throw new Error('Autorisez les fenêtres contextuelles pour ouvrir SimBrief.');
-    const dispatch = document.createElement('form');
-    dispatch.method = 'GET';
-    dispatch.action = session.worker_url;
-    dispatch.target = 'PrometheeSimBrief';
+    const worker = new URL(session.worker_url);
+    if (worker.origin !== 'https://www.simbrief.com' || worker.pathname !== '/ofp/ofp.loader.api.php')
+      throw new Error('Adresse de génération SimBrief invalide.');
     Object.entries(session.parameters || {}).forEach(([name, value]) => {
-      if (value === null || value === undefined || value === '') return;
-      const input = document.createElement('input');
-      input.type = 'hidden';
-      input.name = name;
-      input.value = value;
-      dispatch.append(input);
+      if (value !== null && value !== undefined && value !== '') worker.searchParams.set(name, String(value));
     });
-    document.body.append(dispatch);
-    dispatch.submit();
-    dispatch.remove();
-    showMessage('#simbriefState', 'Générez l’OFP puis fermez la fenêtre SimBrief.');
+    await call('/api/open-external', { url: worker.href });
+    assertFlightContext(expected);
+    showMessage('#simbriefState', 'Générez l’OFP dans votre navigateur. Hermès attend son import.');
 
-    const waitForClose = setInterval(async () => {
-      if (!sameFlightContext(expected)) { clearInterval(waitForClose); return; }
-      if (!popup.closed) return;
-      clearInterval(waitForClose);
-      showMessage('#simbriefState', 'Import de l’OFP dans Prométhée…');
-      for (let attempt = 1; attempt <= 5; attempt += 1) {
-        try {
-          const briefing = unwrap(await call(simbriefPath('import'), {
-            aircraft_id: aircraftId,
-            state: session.state
-          }));
-          assertFlightContext(expected);
-          await applyBriefing(briefing, 'l’API SimBrief', expected);
-          return;
-        } catch (error) {
-          if (!sameFlightContext(expected)) return;
-          if (attempt === 5) return showMessage('#simbriefState', friendlyError(error), true);
-          await new Promise(resolve => setTimeout(resolve, 1500));
-        }
+    // The external browser is not owned by WebView2. Import by the signed
+    // session, not by observing the closure of a browser window.
+    const deadline = Date.now() + Math.min(Number(session.expires_in) || 1800, 1800) * 1000;
+    while (sameFlightContext(expected) && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 5000));
+      if (!sameFlightContext(expected)) return;
+      let briefing;
+      try {
+        briefing = unwrap(await call(simbriefPath('import'), {
+          aircraft_id: aircraftId, state: session.state
+        }));
+      } catch (error) {
+        if (!sameFlightContext(expected)) return;
+        if (!/404|pas encore disponible|pas encore renvoyé/i.test(String(error?.message || error))) throw error;
+        continue;
       }
-    }, 500);
+      assertFlightContext(expected);
+      await applyBriefing(briefing, 'l’API SimBrief', expected);
+      return;
+    }
+    if (sameFlightContext(expected)) throw new Error('Session SimBrief expirée. Relancez la génération.');
   } catch (error) {
     if (sameFlightContext(expected)) showMessage('#simbriefState', friendlyError(error), true);
   }
