@@ -1,5 +1,4 @@
-// Hermès modularization phase 2 — operations domain.
-// Classic script: preserves the existing shared runtime/global handler contract.
+// Operations domain; classic script with shared runtime globals.
 
 function simulatorCode() {
   const forced = localSettings.forcedSimulator;
@@ -193,9 +192,8 @@ async function refreshOperations() {
       && !selectedOperation
       && !lastStatus?.recoveryAvailable;
 
-    // Recovery always wins over an older/stale UI selection. The local state
-    // carries the immutable operation_id, and Prométhée carries the exact
-    // aircraft bound to that operation. Rehydrate that pair before resuming.
+    // Recovery wins over stale UI selection: restore the immutable operation
+    // and its server-bound aircraft together before resuming.
     if (mustRestoreRecoveryOperation) {
       const flight = normalizeFlight(recoveryOperation.flight || recoveryOperation);
       showMessage('#flightMessage', 'Vol interrompu détecté : ' + displayFlightIdent(flight) + '. Restauration de l’appareil, du Dispatch et de la route…');
