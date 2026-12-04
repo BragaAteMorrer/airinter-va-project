@@ -101,7 +101,7 @@ final class ArgosAcarsIdentityTest extends TestCase
             ->count());
     }
 
-    public function test_legacy_argos_payload_without_identities_keeps_email_compatibility(): void
+    public function test_legacy_argos_payload_without_identities_is_rejected(): void
     {
         $pilot = User::factory()->create([
             'email' => 'legacy-argos@example.test',
@@ -117,16 +117,12 @@ final class ArgosAcarsIdentityTest extends TestCase
             ], 200),
         ]);
 
-        $response = parent::postJson('/api/acars/argos', [
+        parent::postJson('/api/acars/argos', [
             'access_token' => 'argos-access-token-legacy',
-        ])->assertOk();
+        ])->assertForbidden();
 
-        $this->assertDatabaseHas('acars_access_tokens', [
-            'user_id' => $pilot->id,
-            'token_hash' => hash('sha256', $response->json('data.access_token')),
-            'auth_provider' => 'argos',
-            'identity_subject' => 'argos-subject-legacy',
-        ]);
+        $this->assertSame(0, DB::table('acars_access_tokens')
+            ->where('user_id', $pilot->id)->count());
     }
 
     public function test_argos_bridge_rejects_expired_or_invalid_session_without_issuing_hermes_token(): void
