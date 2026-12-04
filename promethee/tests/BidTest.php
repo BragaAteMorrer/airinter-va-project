@@ -308,4 +308,18 @@ final class BidTest extends TestCase
         $this->assertEquals(1, Bid::where('aircraft_id', $aircraft->id)->count());
     }
 
+
+    public function test_inactive_aircraft_cannot_be_reserved(): void
+    {
+        $this->settingsRepo->store('bids.block_aircraft', true);
+        $user = User::factory()->create();
+        $fleet = $this->createSubfleetWithAircraft(1);
+        $aircraft = $fleet['aircraft']->first();
+        $flight = $this->addFlight($user, [], $fleet['subfleet']->id);
+        $aircraft->update(['status' => \App\Models\Enums\AircraftStatus::MAINTENANCE]);
+
+        $this->expectException(\App\Exceptions\AircraftNotAvailable::class);
+        $this->bidSvc->addBid($flight, $user, $aircraft);
+    }
+
 }
