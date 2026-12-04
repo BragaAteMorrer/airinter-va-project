@@ -504,6 +504,7 @@ class AirframeMaintenanceService
                 'legacy.last_note as legacy_last_note',
                 'legacy.last_time as legacy_last_time',
                 'legacy.act_note as legacy_act_note',
+                'legacy.op_type as legacy_op_type',
                 'legacy.act_start as legacy_act_start',
                 'legacy.act_end as legacy_act_end',
             ]);
@@ -895,8 +896,10 @@ class AirframeMaintenanceService
                 ? 100.0
                 : round(min(100, max(0, ($elapsedSeconds / $plannedSeconds) * 100)), 1);
         }
-        $row->active_can_finalize = (bool) ($hasActiveCheck && $row->active_is_overdue);
-        $row->active_requires_attention = (bool) ($activeName && !$dueAt);
+        $row->active_legacy_conflict = (bool) ($hasActiveCheck && $row->active_legacy_check
+            && ($row->legacy_op_type ?? null) !== 'PROMETHEE');
+        $row->active_can_finalize = (bool) ($hasActiveCheck && $row->active_is_overdue && !$row->active_legacy_conflict);
+        $row->active_requires_attention = (bool) (($activeName && !$dueAt) || $row->active_legacy_conflict);
         $row->next_check = $mostUrgent;
         $row->maintenance_state = ($row->active_check || ($row->safety_hold_at ?? null) || $row->active_legacy_check)
             ? 'maintenance'

@@ -281,7 +281,9 @@
             —
           @endif
           @if($state->active_check || $state->active_legacy_check)
-            @if($state->active_requires_attention)
+            @if($state->active_legacy_conflict ?? false)
+              <br><small class="tag">CONFLIT DE MAINTENANCE · une intervention d’un autre module est active ; clôture automatique et manuelle bloquées.</small>
+            @elseif($state->active_requires_attention)
               <br><small class="tag">ÉCHÉANCE MANQUANTE · vérification technique requise</small>
             @elseif($state->active_is_overdue)
               <br><small class="tag">ÉCHU depuis {{ number_format($state->active_overdue_minutes / 60, 1, ',', ' ') }} h · clôture à vérifier</small>
