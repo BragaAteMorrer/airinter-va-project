@@ -23,6 +23,10 @@ class HermesIdentityController extends Controller
 
         return response()->json([
             'sub' => $user->subject,
+            'pilot_profile' => [
+                'vatsim_id' => $user->vatsim_id,
+                'ivao_id' => $user->ivao_id,
+            ],
             'name' => $user->display_name,
             'email' => $user->email,
             'state' => $user->state,
