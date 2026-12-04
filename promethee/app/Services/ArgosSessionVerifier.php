@@ -37,4 +37,24 @@ class ArgosSessionVerifier
             && is_scalar($links[0]['id'] ?? null)
             && hash_equals($pilotId, (string) $links[0]['id']);
     }
+
+    public function synchronizeNetworkProfile(\App\Models\User $user, array $profile): void
+    {
+        $network = $profile['pilot_profile'] ?? null;
+        if (!is_array($network)) {
+            return;
+        }
+
+        foreach (['vatsim_id', 'ivao_id'] as $field) {
+            if (array_key_exists($field, $network)) {
+                $value = $network[$field];
+                $user->{$field} = is_scalar($value) && preg_match('/^[0-9]{1,32}$/D', trim((string) $value))
+                    ? trim((string) $value) : null;
+            }
+        }
+
+        if ($user->isDirty()) {
+            $user->save();
+        }
+    }
 }
