@@ -101,6 +101,19 @@ public sealed class PhpVmsClient
     public Task<JsonElement> Delete(string path) =>
         SendRequest(HttpMethod.Delete, path);
 
+    // Only an explicit missing PIREP response is safe to treat as already deleted.
+    public async Task<bool> DeleteRecoveryPirep(string pirepId)
+    {
+        try {
+            await Delete("v1/pireps/" + Uri.EscapeDataString(pirepId));
+            return true;
+        } catch (PirepNotFoundException) {
+            return false;
+        }
+    }
+
+    private sealed class PirepNotFoundException(string message) : InvalidOperationException(message) { }
+
     public async Task SignOut()
     {
         var token = credential;
@@ -137,6 +150,10 @@ public sealed class PhpVmsClient
                 var responseBody = await response.Content.ReadAsStringAsync();
                 System.Diagnostics.Trace.WriteLine($"ACARS API {method} {path} returned {(int)response.StatusCode}: {responseBody}");
                 var serverMessage = SafeServerMessage(responseBody);
+                if (method == HttpMethod.Delete && path.StartsWith("v1/pireps/", StringComparison.Ordinal)
+                    && response.StatusCode == System.Net.HttpStatusCode.NotFound
+                    && serverMessage?.Contains("No query results for model [App\\Models\\Pirep]", StringComparison.Ordinal) == true)
+                    throw new PirepNotFoundException("Ce PIREP n’existe plus sur Prométhée.");
                 throw new InvalidOperationException(response.StatusCode switch {
                     System.Net.HttpStatusCode.BadRequest => serverMessage ?? "Prométhée a rejeté la requête car son contenu est invalide (HTTP 400).",
                     System.Net.HttpStatusCode.Unauthorized => "Votre session a expiré. Connectez-vous à nouveau.",

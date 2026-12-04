@@ -218,7 +218,7 @@ public sealed class FlightRecorder
         lastCaptureWallClock = null;
         Save();
     }}
-    private static bool SameServer(string left, string right)
+    public static bool SameServer(string left, string right)
     {
         if (!Uri.TryCreate(left?.TrimEnd('/'), UriKind.Absolute, out var a)
             || !Uri.TryCreate(right?.TrimEnd('/'), UriKind.Absolute, out var b))

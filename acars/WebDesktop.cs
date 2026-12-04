@@ -602,14 +602,20 @@ public sealed class PrometheeWindow : Window
 
         var flight = recorder.Flight ?? throw new InvalidOperationException("Aucun PIREP Hermès en cours à abandonner.");
         var pirepId = flight.PirepId;
-        await client.Delete("v1/pireps/" + Uri.EscapeDataString(pirepId));
+        var sameServer = FlightRecorder.SameServer(flight.Server, client.Server);
+        if (!sameServer && !recoveryOnly)
+            throw new InvalidOperationException("Ce vol appartient à un autre serveur Prométhée.");
 
-        // The server delete is authoritative. Only clear the local recorder
-        // after Prométhée confirms deletion, otherwise recovery stays possible.
+        // Never send a DELETE to a different server. Recovery can still be archived locally.
+        var remoteDeleted = false;
+        if (sameServer) {
+            if (recoveryOnly) remoteDeleted = await client.DeleteRecoveryPirep(pirepId);
+            else { await client.Delete("v1/pireps/" + Uri.EscapeDataString(pirepId)); remoteDeleted = true; }
+        }
         if (recoveryOnly) recorder.AbandonRecovery();
         else recorder.AbandonCurrent();
 
-        return new { ok = true, archived = true, remoteDeleted = true, pirepId };
+        return new { ok = true, archived = true, remoteDeleted, pirepId };
     }
 
     private object PrepareFile()
