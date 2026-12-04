@@ -1129,4 +1129,31 @@ final class AcarsTest extends TestCase
 
         $this->assertEquals($pirep_id, $dupe_pirep_id);
     }
+
+    public function test_prefile_rejects_aircraft_in_maintenance_even_when_parked(): void
+    {
+        $this->settingsRepo->store('pilots.only_flights_from_current', false);
+        $this->settingsRepo->store('pireps.restrict_aircraft_to_rank', false);
+        $this->settingsRepo->store('pireps.only_aircraft_at_dpt_airport', false);
+        $this->user = User::factory()->create();
+        $airport = Airport::factory()->create();
+        $airline = Airline::factory()->create();
+        $aircraft = Aircraft::factory()->create([
+            'status' => \App\Models\Enums\AircraftStatus::MAINTENANCE,
+            'state' => \App\Models\Enums\AircraftState::PARKED,
+        ]);
+
+        $this->post('/api/pireps/prefile', [
+            'airline_id' => $airline->id,
+            'aircraft_id' => $aircraft->id,
+            'dpt_airport_id' => $airport->icao,
+            'arr_airport_id' => $airport->icao,
+            'flight_number' => '6000',
+            'level' => 38000,
+            'planned_flight_time' => 120,
+            'route' => 'POINTA POINTB',
+            'source_name' => 'UnitTest',
+        ])->assertStatus(400)->assertSee('The aircraft is not available for flight');
+    }
+
 }
