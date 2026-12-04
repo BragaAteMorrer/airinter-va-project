@@ -224,7 +224,8 @@
 
   const submitWorker = async payload => {
     const worker = new URL(payload.worker_url);
-    if (worker.origin !== 'https://www.simbrief.com' || worker.pathname !== '/ofp/ofp.loader.api.php')
+    if (worker.protocol !== 'https:' || worker.hostname !== 'www.simbrief.com' || worker.port !== ''
+      || worker.username || worker.password || worker.pathname !== '/ofp/ofp.loader.api.php')
       throw new Error('ADRESSE SIMBRIEF INVALIDE');
     Object.entries(payload.parameters || {}).forEach(([name, value]) => {
       if (value !== null && value !== undefined && value !== '') worker.searchParams.set(name, String(value));
