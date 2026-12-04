@@ -201,14 +201,14 @@ public sealed class FlightTrackingEngine
     {
         if (current.OnGround != false) return;
 
-        var agl = current.AltitudeAglFeet ?? 0;
-        var vs = current.VerticalSpeedFeetPerMinute ?? 0;
+        var agl = current.AltitudeAglFeet;
+        var vs = current.VerticalSpeedFeetPerMinute;
 
         // A missed approach without runway contact.
         if (Phase is FlightPhase.Approach or FlightPhase.Final
-            && vs >= 500
-            && (before.VerticalSpeedFeetPerMinute ?? 0) <= 100
-            && agl >= 200)
+            && vs is >= 500
+            && before.VerticalSpeedFeetPerMinute is <= 100
+            && agl is >= 200)
         {
             events.Add(new("GO_AROUND", current.RecordedAt, current));
             Transition(FlightPhase.Climb, "CLIMB", current, events);
@@ -219,7 +219,7 @@ public sealed class FlightTrackingEngine
         // not a completed landing. No ON event is produced.
         if (Phase == FlightPhase.Landing && touchdownCandidate is not null && airborneAfterTouchdownSince is not null
             && (agl >= 200
-                || (current.RecordedAt - airborneAfterTouchdownSince >= TouchAndGoConfirmation && vs > 300)))
+                || (current.RecordedAt - airborneAfterTouchdownSince >= TouchAndGoConfirmation && vs is > 300)))
         {
             var touches = bounceCount;
             events.Add(new("TOUCH_AND_GO", current.RecordedAt, current, touches));
@@ -232,19 +232,19 @@ public sealed class FlightTrackingEngine
             return;
         }
 
-        if (Phase == FlightPhase.Takeoff && (agl >= 500 || (current.GearDown == false && agl >= 100)))
+        if (Phase == FlightPhase.Takeoff && (agl is >= 500 || (current.GearDown == false && agl is >= 100)))
             Transition(FlightPhase.Climb, "CLIMB", current, events);
 
-        if (Phase == FlightPhase.Climb && agl > 10000 && Math.Abs(vs) < 300)
+        if (Phase == FlightPhase.Climb && agl is > 10000 && vs is > -300 and < 300)
             Transition(FlightPhase.Cruise, "CRUISE", current, events);
 
-        if (Phase is FlightPhase.Climb or FlightPhase.Cruise && vs < -300)
+        if (Phase is FlightPhase.Climb or FlightPhase.Cruise && vs is < -300)
             Transition(FlightPhase.Descent, "DESCENT", current, events);
 
-        if (Phase == FlightPhase.Descent && agl < 10000)
+        if (Phase == FlightPhase.Descent && agl is < 10000)
             Transition(FlightPhase.Approach, "APPROACH", current, events);
 
-        if (Phase == FlightPhase.Approach && agl < 3000
+        if (Phase == FlightPhase.Approach && agl is < 3000
             && current.GearDown == true
             && (current.FlapsPercent ?? 0) > 0)
             Transition(FlightPhase.Final, "FINAL", current, events);
@@ -272,8 +272,17 @@ public sealed class FlightTrackingEngine
 
     private void ConfirmTouchdownIfStable(AircraftSnapshot current, List<FlightEvent> events)
     {
-        if (landingConfirmed || touchdownCandidate is null || touchdownCandidateSince is null || current.OnGround != true)
+        if (landingConfirmed || touchdownCandidate is null || touchdownCandidateSince is null)
             return;
+        if (current.OnGround != true) {
+            // Unknown/airborne samples cannot establish continuous runway contact.
+            touchdownCandidateSince = current.RecordedAt;
+            return;
+        }
+        if (previous?.OnGround != true) {
+            touchdownCandidateSince = current.RecordedAt;
+            return;
+        }
         if (current.RecordedAt - touchdownCandidateSince < TouchdownConfirmation)
             return;
 
