@@ -62,7 +62,11 @@ class TokenSecurityService
     public function revokeFamily(OauthTokenFamily $family, string $reason): void
     {
         DB::transaction(function () use ($family, $reason) {
-            $family->loadMissing('refreshTokens');
+            $family = OauthTokenFamily::query()->lockForUpdate()->findOrFail($family->id);
+            if ($family->status === 'revoked') {
+                return;
+            }
+            $family->load('refreshTokens');
 
             $accessTokenIds = $family->refreshTokens
                 ->pluck('access_token_id')
