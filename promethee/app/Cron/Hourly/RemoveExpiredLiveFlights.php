@@ -31,6 +31,9 @@ class RemoveExpiredLiveFlights extends Listener
         $date = Carbon::now('UTC')->subHours(setting('acars.live_time'));
         $pireps = Pirep::where('updated_at', '<', $date)
             ->where('state', PirepState::IN_PROGRESS)
+            ->where(function ($query) {
+                $query->whereNull('source_name')->orWhere('source_name', 'not like', 'Hermes ACARS [op_%');
+            })
             ->where('status', '<>', PirepStatus::PAUSED)
             ->get();
 
