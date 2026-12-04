@@ -66,6 +66,19 @@ class SimBriefApiSessionService
             return false;
         }
 
+        $expected = $session['ofp_id'] ?? null;
+        if ($expected !== null && !hash_equals(strtoupper((string) $expected), strtoupper($ofpId))) {
+            return false;
+        }
+
+        // Preserve the server-selected identifier, including its original case.
+        if ($expected !== null) {
+            $ofpId = (string) $expected;
+        }
+        if (!empty($session['completed_at'])) {
+            return true;
+        }
+
         $session['ofp_id'] = $ofpId;
         $session['completed_at'] = now()->toIso8601String();
         Cache::put($this->key($state), $session, now()->addMinutes(self::TTL_MINUTES));

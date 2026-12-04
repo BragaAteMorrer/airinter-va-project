@@ -34,4 +34,24 @@ final class SimBriefApiSessionServiceTest extends TestCase
         $sessions->forget($session['state']);
         $this->assertNull($sessions->find($session['state']));
     }
+
+    public function test_expected_ofp_cannot_be_replaced_by_callback(): void
+    {
+        $sessions = app(SimBriefApiSessionService::class);
+        $session = $sessions->create(42, 'OP_TEST', 'FLIGHT_TEST', 'AIRCRAFT_TEST', 'STATIC_TEST', '1234567890_ABCD123456');
+        $state = $session['state'];
+
+        $this->assertFalse($sessions->complete($state, 'OTHER_OFP'));
+        $this->assertSame('1234567890_ABCD123456', $sessions->find($state)['ofp_id']);
+        $this->assertNull($sessions->find($state)['completed_at']);
+        $this->assertTrue($sessions->complete($state, '1234567890_abcd123456'));
+        $completed = $sessions->find($state);
+        $this->assertSame('1234567890_ABCD123456', $completed['ofp_id']);
+        $this->assertNotNull($completed['completed_at']);
+        $this->assertFalse($sessions->complete($state, 'OTHER_OFP'));
+        $this->assertTrue($sessions->complete($state, '1234567890_ABCD123456'));
+        $this->assertSame($completed, $sessions->find($state));
+        $sessions->forget($state);
+        $this->assertFalse($sessions->complete($state, '1234567890_ABCD123456'));
+    }
 }

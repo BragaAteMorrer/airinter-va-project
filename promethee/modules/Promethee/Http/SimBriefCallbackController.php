@@ -26,7 +26,12 @@ class SimBriefCallbackController extends Controller
 
         // Some SimBrief API v1 flows do not append ofp_id to outputpage.
         // The identifier was already deterministically computed at session creation.
-        $this->sessions->complete($state, $ofpId);
+        if (!$this->sessions->complete($state, $ofpId)) {
+            return response()->view('promethee::simbrief-callback', [
+                'success' => false,
+                'message' => 'L’OFP retourné ne correspond pas à la session de génération.',
+            ], 409);
+        }
 
         return response()->view('promethee::simbrief-callback', [
             'success' => true,
