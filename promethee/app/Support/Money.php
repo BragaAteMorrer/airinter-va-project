@@ -58,7 +58,7 @@ class Money
     {
         $currency = setting('units.currency', 'USD');
 
-        return (int) ($amount * config('money.'.$currency.'.subunit'));
+        return (int) round($amount * config('money.'.$currency.'.subunit'), 0, PHP_ROUND_HALF_UP);
     }
 
     /**

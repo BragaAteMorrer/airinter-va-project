@@ -272,6 +272,16 @@ class JournalRepository extends Repository implements CacheableInterface
             $where['journal_id'] = $journal->id;
         }
 
-        $this->deleteWhere($where);
+        DB::transaction(function () use ($where) {
+            $journalIds = JournalTransaction::where($where)->distinct()->pluck('journal_id');
+            $journals = Journal::query()->whereIn('id', $journalIds)
+                ->orderBy('id')->lockForUpdate()->get();
+
+            $this->deleteWhere($where);
+
+            foreach ($journals as $affectedJournal) {
+                $this->recalculateBalance($affectedJournal);
+            }
+        });
     }
 }
