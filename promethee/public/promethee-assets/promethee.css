@@ -21,8 +21,8 @@ html[data-era="minitel-legacy"]{--navy:#030906;--blue:#7debb0;--red:#ffbb57;--in
 .rank-block{display:grid;justify-items:start;gap:7px;margin-top:8px}
 .rank-block .rank-image{width:52px;height:52px;margin:0}
 
-.jumpseat-quote{display:grid;gap:4px;align-self:stretch;padding:12px 14px;border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:6px;background:#f8fafc}
-.jumpseat-quote span,.jumpseat-quote small{color:var(--muted);font-size:9px;letter-spacing:.8px}
+.jumpseat-quote{display:grid;gap:4px;align-self:stretch;padding:12px 14px;border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:6px;background:var(--ds-surface-secondary,var(--panel));color:var(--ink)}
+.jumpseat-quote span,.jumpseat-quote small{color:var(--ink);font-size:12px;letter-spacing:.8px}
 .jumpseat-quote strong{font-size:16px;color:var(--ink)}
 
 
