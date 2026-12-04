@@ -42,13 +42,12 @@ jobs:
           if [[ "${{ matrix.application }}" == airinter-id ]]; then
             composer update laravel/framework phpseclib/phpseclib 'symfony/*' web-auth/webauthn-lib --with-all-dependencies --no-install --no-scripts --no-plugins --no-interaction
           else
-            composer update aws/aws-sdk-php composer/composer guzzlehttp/guzzle guzzlehttp/psr7 laravel/framework league/commonmark league/flysystem mtdowling/jmespath.php phpseclib/phpseclib 'symfony/*' --with-all-dependencies --no-install --no-scripts --no-plugins --no-interaction
+            # Probe a Laravel 12 candidate in the disposable checkout only.
+            composer require --no-update --no-scripts --no-plugins 'php:^8.2' 'laravel/framework:^12.74' 'guzzlehttp/guzzle:^7.15.2' 'psr/container:^2.0' 'symfony/console:^7.4' 'symfony/http-client:^7.4' 'symfony/yaml:^7.4' 'symfony/mailgun-mailer:^7.4' 'symfony/postmark-mailer:^7.4' 'symfony/event-dispatcher:^7.4'
+            composer config extra.symfony.require '^7.4'
+            composer update --with-all-dependencies --no-install --no-scripts --no-plugins --no-interaction
           fi
           composer validate --no-check-publish
-      - name: Emit verified lock as compact transport for review
-        if: success()
-        run: |
-          python3 -c 'import gzip,base64; print("LOCK_START"); print(base64.b64encode(gzip.compress(open("composer.lock","rb").read())).decode()); print("LOCK_END")'
       - name: Audit candidate
         run: composer audit --locked --no-dev
       - name: Upload resolved manifest and lock for review
