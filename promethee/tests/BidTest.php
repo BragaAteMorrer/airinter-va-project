@@ -322,4 +322,28 @@ final class BidTest extends TestCase
         $this->bidSvc->addBid($flight, $user, $aircraft);
     }
 
+    public function test_aircraft_reservation_enforces_departure_airport(): void
+    {
+        $this->settingsRepo->store('bids.block_aircraft', true);
+        $this->settingsRepo->store('pireps.only_aircraft_at_dpt_airport', true);
+        $this->settingsRepo->store('pireps.restrict_aircraft_to_rank', false);
+        $user = User::factory()->create();
+        $fleet = $this->createSubfleetWithAircraft(1);
+        $aircraft = $fleet['aircraft']->first();
+        $flight = $this->addFlight($user, [], $fleet['subfleet']->id);
+        $otherAirport = \App\Models\Airport::factory()->create();
+        $aircraft->update(['airport_id' => $otherAirport->id]);
+
+        try {
+            $this->bidSvc->addBid($flight, $user, $aircraft);
+            $this->fail('Expected reservation at another airport to be rejected');
+        } catch (\App\Exceptions\AircraftNotAtAirport $exception) {
+            $this->assertSame(0, Bid::where('aircraft_id', $aircraft->id)->count());
+        }
+
+        $aircraft->update(['airport_id' => $flight->dpt_airport_id]);
+        $bid = $this->bidSvc->addBid($flight, $user, $aircraft);
+        $this->assertEquals($aircraft->id, $bid->aircraft_id);
+    }
+
 }
