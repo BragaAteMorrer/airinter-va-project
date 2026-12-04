@@ -205,16 +205,17 @@ class PirepFinanceService extends Service
         }
 
         if (setting('pireps.advanced_fuel', false)) {
-            // Reading second row by skip(1) to reach the previous accepted pirep. Current pirep is at the first row
-            // To get proper fuel values, we need to fetch current pirep and older ones only. Scenario: ReCalculating finances
+            // Only a strictly earlier completed flight can establish the fuel carry-over.
+            // The current report may not yet be accepted, so never skip an assumed first row.
             $prev_flight = Pirep::where([
                 'aircraft_id' => $pirep->aircraft->id,
                 'state'       => PirepState::ACCEPTED,
                 'status'      => PirepStatus::ARRIVED,
             ])
-                ->where('submitted_at', '<=', $pirep->submitted_at)
-                ->orderby('submitted_at', 'desc')
-                ->skip(1)
+                ->where('id', '!=', $pirep->id)
+                ->where('submitted_at', '<', $pirep->submitted_at)
+                ->orderBy('submitted_at', 'desc')
+                ->orderBy('id', 'desc')
                 ->first();
 
             if ($prev_flight) {
