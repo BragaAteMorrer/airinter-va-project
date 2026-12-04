@@ -44,6 +44,8 @@ class EnsureArgosWebSession
         }
         abort_unless($response->successful(), 503, 'Argos temporairement indisponible.');
 
+        $verifier->synchronizeNetworkProfile($user, (array) $response->json());
+
         return $next($request);
     }
 
