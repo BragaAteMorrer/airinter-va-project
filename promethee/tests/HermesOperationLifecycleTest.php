@@ -432,6 +432,19 @@ final class HermesOperationLifecycleTest extends TestCase
         $this->assertDatabaseMissing('bids', ['id' => $fx['bid']->id]);
     }
 
+    public function test_recovery_endpoint_disallows_arrived_and_filed_reports(): void
+    {
+        $fx = $this->operationFixture();
+        $id = $this->prefile($fx);
+        $url = '/api/v1/pireps/'.$id.'/recovery';
+        $this->get($url, [], $fx['user'])->assertOk()->assertJsonPath('data.can_resume', true);
+        $this->telemetry($fx, 'CLIMB');
+        $this->telemetry($fx, 'IN', now()->addMinute());
+        $this->get($url, [], $fx['user'])->assertOk()->assertJsonPath('data.can_resume', false);
+        $this->filePirep($fx['user'], $id)->assertOk();
+        $this->get($url, [], $fx['user'])->assertOk()->assertJsonPath('data.filed', true)->assertJsonPath('data.can_resume', false);
+    }
+
     public function test_11_same_program_flight_can_create_a_new_operation_after_real_completion(): void
     {
         $fx = $this->operationFixture();
