@@ -88,6 +88,10 @@ class RecurringFinanceService extends Service
      */
     public function processExpenses(string $type = ExpenseType::DAILY): void
     {
+        if (!in_array($type, [ExpenseType::DAILY, ExpenseType::MONTHLY], true)) {
+            throw new \InvalidArgumentException('Unsupported recurring expense frequency');
+        }
+
         $expenses = Expense::where(['type' => $type, 'active' => true])->get();
         $frequency = $type;
 
@@ -108,6 +112,12 @@ class RecurringFinanceService extends Service
             foreach ($journals as $journal) {
                 DB::transaction(function () use ($journal, $expense, $frequency, $tag, $period) {
                     $journal = Journal::query()->lockForUpdate()->findOrFail($journal->id);
+                    // The expense may have been disabled or changed since the initial scan.
+                    $expense = Expense::query()->find($expense->id);
+                    if (!$expense || !$expense->active || $expense->type !== $frequency
+                        || ($expense->airline_id && (string) $expense->airline_id !== (string) $journal->morphed_id)) {
+                        return;
+                    }
                     $amount = $expense->amount;
 
                     // Has this expense already been charged? Check

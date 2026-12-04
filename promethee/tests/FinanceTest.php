@@ -1357,4 +1357,50 @@ final class FinanceTest extends TestCase
         $txn_airline2 = $journalRepo->getAllForObject($airline2);
         // dd($txn_airline1);
     }
+
+    public function test_recurring_expenses_are_charged_once_per_period(): void
+    {
+        $airline = Airline::factory()->create();
+        $daily = Expense::factory()->create([
+            'airline_id' => $airline->id,
+            'type' => ExpenseType::DAILY,
+            'amount' => 100,
+        ]);
+        $monthly = Expense::factory()->create([
+            'airline_id' => $airline->id,
+            'type' => ExpenseType::MONTHLY,
+            'amount' => 200,
+        ]);
+        $service = app(RecurringFinanceService::class);
+        $repo = app(JournalRepository::class);
+
+        try {
+            \Carbon\Carbon::setTestNow('2026-01-01 12:00:00 UTC');
+            foreach ([ExpenseType::DAILY, ExpenseType::MONTHLY] as $frequency) {
+                $service->processExpenses($frequency);
+                $service->processExpenses($frequency);
+            }
+            $this->assertCount(1, $repo->getAllForObject($daily)['transactions']);
+            $this->assertCount(1, $repo->getAllForObject($monthly)['transactions']);
+
+            \Carbon\Carbon::setTestNow('2026-01-02 12:00:00 UTC');
+            $service->processExpenses(ExpenseType::DAILY);
+            $service->processExpenses(ExpenseType::MONTHLY);
+            $this->assertCount(2, $repo->getAllForObject($daily)['transactions']);
+            $this->assertCount(1, $repo->getAllForObject($monthly)['transactions']);
+
+            \Carbon\Carbon::setTestNow('2026-02-01 12:00:00 UTC');
+            $service->processExpenses(ExpenseType::MONTHLY);
+            $this->assertCount(2, $repo->getAllForObject($monthly)['transactions']);
+        } finally {
+            \Carbon\Carbon::setTestNow();
+        }
+    }
+
+    public function test_recurring_service_rejects_flight_expenses(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        app(RecurringFinanceService::class)->processExpenses(ExpenseType::FLIGHT);
+    }
+
 }
