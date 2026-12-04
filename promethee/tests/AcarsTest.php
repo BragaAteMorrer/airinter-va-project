@@ -332,8 +332,10 @@ final class AcarsTest extends TestCase
         $this->assertEquals(740.8, $pirep['planned_distance']['km']);
         $this->assertEquals(740800, $pirep['planned_distance']['m']);
 
-        // Are date times in UTC?
-        $this->assertTrue(str_ends_with($pirep['submitted_at'], 'Z'));
+        // A prefile is not a submitted report. Its creation timestamp is UTC.
+        $this->assertArrayHasKey('submitted_at', $pirep);
+        $this->assertNull($pirep['submitted_at']);
+        $this->assertSame(0, (new DateTime($pirep['created_at']))->getOffset());
 
         // See that the fields and fares were set
         $fares = PirepFare::where('pirep_id', $pirep['id'])->get();
@@ -794,6 +796,11 @@ final class AcarsTest extends TestCase
         $this->assertEquals(PirepState::PENDING, $body['state']);
         $this->assertNotNull($body['block_off_time']);
         $this->assertNotNull($body['block_on_time']);
+        $this->assertTrue(str_ends_with($body['block_off_time'], 'Z'));
+        $this->assertTrue(str_ends_with($body['block_on_time'], 'Z'));
+        $this->assertSame(130 * 60, (new DateTime($body['block_on_time']))->getTimestamp() - (new DateTime($body['block_off_time']))->getTimestamp());
+        $this->assertNotNull($body['submitted_at']);
+        $this->assertSame(0, (new DateTime($body['submitted_at']))->getOffset());
 
         // Try to refile, should be blocked
         $response = $this->post($uri, [
