@@ -201,6 +201,26 @@ public sealed class FlightRecorderRecoveryTests
         Assert.Equal("pirep-gap", recorder.Flight.PirepId);
     }
 
+    [Fact]
+    public void Incomplete_json_checkpoint_does_not_hide_valid_recovery_backup()
+    {
+        var folder = NewFolder();
+        var recorder = new FlightRecorder(folder);
+        var at = DateTimeOffset.Parse("2026-10-11T15:00:00Z");
+        recorder.Start("https://promethee.example", "pirep-incomplete", Ground(at), "op-incomplete");
+        recorder.RecordLocalOperationalEvent("PREFLIGHT_READY", at.AddSeconds(1));
+        File.WriteAllText(Path.Combine(folder, "state.json"), "{}");
+
+        var restored = new FlightRecorder(folder);
+        Assert.True(restored.RecoveryAvailable);
+        Assert.Equal("pirep-incomplete", restored.Flight?.PirepId);
+        Assert.Equal("op-incomplete", restored.Flight?.OperationId);
+        restored.Resume("https://promethee.example");
+
+        var backup = File.ReadAllText(Path.Combine(folder, "state.backup.json"));
+        Assert.Contains("pirep-incomplete", backup);
+    }
+
     private static string NewFolder() =>
         Path.Combine(Path.GetTempPath(), "AirInter-Hermes-Tests", Guid.NewGuid().ToString("N"));
 

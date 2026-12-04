@@ -97,6 +97,15 @@ public sealed class FlightRecorder
             try {
                 var saved = JsonSerializer.Deserialize<Saved>(File.ReadAllText(candidate))
                     ?? throw new JsonException("Empty recovery checkpoint.");
+                // A syntactically valid but incomplete checkpoint (e.g. {})
+                // must not hide a valid backup or temporary checkpoint.
+                if (saved.Flight is null && (saved.Pending is null || saved.PendingEvents is null))
+                    throw new JsonException("Incomplete recovery checkpoint.");
+                if (saved.Flight is { } savedFlight
+                    && (string.IsNullOrWhiteSpace(savedFlight.PirepId)
+                        || string.IsNullOrWhiteSpace(savedFlight.Server)
+                        || savedFlight.Started == default))
+                    throw new JsonException("Invalid recovery flight identity.");
                 Flight = saved.Flight;
                 Pending = saved.Pending ?? [];
                 PendingEvents = saved.PendingEvents ?? [];
@@ -145,7 +154,11 @@ public sealed class FlightRecorder
         // on Windows. Never overwrite the backup with a damaged primary file.
         if (File.Exists(destination)) {
             try {
-                using var old = JsonDocument.Parse(File.ReadAllText(destination));
+                var old = JsonSerializer.Deserialize<Saved>(File.ReadAllText(destination));
+                if (old is null || (old.Flight is null && (old.Pending is null || old.PendingEvents is null))
+                    || (old.Flight is { } oldFlight && (string.IsNullOrWhiteSpace(oldFlight.PirepId)
+                        || string.IsNullOrWhiteSpace(oldFlight.Server) || oldFlight.Started == default)))
+                    throw new JsonException("Invalid previous checkpoint.");
                 File.Replace(temp, destination, backup);
             } catch (JsonException) {
                 File.Move(temp, destination, true);
