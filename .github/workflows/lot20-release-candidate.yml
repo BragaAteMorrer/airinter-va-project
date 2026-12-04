@@ -1,0 +1,52 @@
+name: Lot 20 release candidate
+on:
+  pull_request:
+    paths:
+      - 'ops/lot20/**'
+      - '.github/workflows/lot20-release-candidate.yml'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Stable Hermès version to build (no publication)'
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  release-tools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash -n ops/lot20/prepare_release.sh
+      - run: python3 -m unittest discover -s ops/lot19 -p 'test_*.py'
+      - name: Confirm release preparation rejects missing evidence
+        run: |
+          set -e
+          if bash ops/lot20/prepare_release.sh 1.0.0 /nonexistent "$RUNNER_TEMP/invalid-candidate"; then
+            echo "Unsafe release preparation succeeded"
+            exit 1
+          fi
+          test ! -e "$RUNNER_TEMP/invalid-candidate/release-manifest.json"
+  hermes-candidate:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Prepare installer without publication
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          if ($env:RELEASE_VERSION -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid version' }
+          ./acars/build-public-release.ps1 -Version $env:RELEASE_VERSION
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hermes-release-candidate
+          path: |
+            dist/*.exe
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
