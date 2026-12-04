@@ -128,18 +128,7 @@ class AcarsSessionController extends Controller
             ], 403);
         }
 
-        // Only project network identifiers when the authoritative field is present.
-        $profile = $response->json('pilot_profile');
-        if (is_array($profile)) {
-            foreach (['vatsim_id', 'ivao_id'] as $field) {
-                if (array_key_exists($field, $profile)) {
-                    $value = $profile[$field];
-                    $user->{$field} = is_scalar($value) && preg_match('/^[0-9]{1,32}$/D', trim((string) $value))
-                        ? trim((string) $value) : null;
-                }
-            }
-            $user->save();
-        }
+        app(\App\Services\ArgosSessionVerifier::class)->synchronizeNetworkProfile($user, (array) $response->json());
 
         return $this->issueSession($user, 'argos', $subject, $data['access_token']);
     }
