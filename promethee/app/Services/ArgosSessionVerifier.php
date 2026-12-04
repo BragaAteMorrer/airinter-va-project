@@ -49,7 +49,7 @@ class ArgosSessionVerifier
             if (array_key_exists($field, $network)) {
                 $value = $network[$field];
                 $user->{$field} = is_scalar($value) && preg_match('/^[0-9]{1,32}$/D', trim((string) $value))
-                    ? trim((string) $value) : null;
+                    ? trim((string) $value) : '';
             }
         }
 
