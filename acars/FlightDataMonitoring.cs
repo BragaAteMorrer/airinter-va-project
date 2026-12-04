@@ -444,8 +444,10 @@ public sealed class FlightDataMonitor
 
     private void CloseStabilizedApproachDescentRate(AircraftSnapshot current, List<FdmObservation> result)
     {
+        // The first compliant or unknown sample does not prove a violation.
+        var lastViolatingAt = previous?.RecordedAt ?? current.RecordedAt;
         if (!approachDescentReported
-            && current.RecordedAt - approachDescentStartedAt >= StabilizedApproachViolationDuration)
+            && lastViolatingAt - approachDescentStartedAt >= StabilizedApproachViolationDuration)
             AddStabilizedApproachDescentObservation(result);
 
         ResetStabilizedApproachDescentRate();
@@ -559,7 +561,8 @@ public sealed class FlightDataMonitor
 
     private void RecordLoadFactor(AircraftSnapshot current, FlightPhase phase, List<FdmObservation> result)
     {
-        if (current.OnGround != false || current.GForce is not { } g) return;
+        if (current.OnGround != false || current.Paused == true || current.SlewActive == true
+            || current.GForce is not { } g || !double.IsFinite(g)) return;
 
         var severe = g >= LoadFactorMaintenancePositiveLimit || g <= LoadFactorMaintenanceNegativeLimit;
         if (severe && !loadFactorMaintenanceReported)
