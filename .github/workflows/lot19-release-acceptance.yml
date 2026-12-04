@@ -1,0 +1,54 @@
+name: Lot 19 release acceptance
+
+on:
+  pull_request:
+  push:
+    branches: [master, main, feat/lot19-infrastructure-release-gates]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  infrastructure-tools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate operational tooling
+        run: |
+          bash -n ops/lot19/preflight.sh
+          php -l ops/lot19/migration_rehearsal.php
+          python3 -m unittest discover -s ops/lot19 -p 'test_*.py'
+      - name: Record source revision
+        run: git rev-parse HEAD
+
+  dependency-audit:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        application: [promethee, airinter-id]
+    defaults:
+      run:
+        working-directory: ${{ matrix.application }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          extensions: mbstring, pdo_sqlite, intl, bcmath, simplexml, zip, openssl
+      - name: Audit locked production dependencies
+        run: |
+          set +e
+          composer audit --locked --no-dev --format=json > "$RUNNER_TEMP/audit.json"
+          status=$?
+          cat "$RUNNER_TEMP/audit.json"
+          exit "$status"
+      - name: Preserve audit evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-audit-${{ matrix.application }}
+          path: ${{ runner.temp }}/audit.json
+          if-no-files-found: error

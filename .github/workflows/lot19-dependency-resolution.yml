@@ -1,0 +1,91 @@
+name: Lot 19 dependency resolution
+on:
+  push:
+    branches: [feat/lot19-infrastructure-release-gates]
+    paths:
+      - '.github/workflows/lot19-dependency-resolution.yml'
+      - 'airinter-id/composer.json'
+      - 'promethee/composer.json'
+  pull_request:
+    paths:
+      - '.github/workflows/lot19-dependency-resolution.yml'
+      - 'airinter-id/composer.json'
+      - 'promethee/composer.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  resolve:
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        application: [airinter-id, promethee]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ matrix.application }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          extensions: mbstring, pdo_sqlite, intl, bcmath, simplexml, zip, openssl, curl, gd
+      - name: Resolve patched dependency candidates without executing package scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ matrix.application }}" == airinter-id ]]; then
+            composer update laravel/framework phpseclib/phpseclib 'symfony/*' web-auth/webauthn-lib --with-all-dependencies --no-install --no-scripts --no-plugins --no-interaction
+          else
+            # Probe a Laravel 12 candidate in the disposable checkout only.
+            composer require --no-update --no-scripts --no-plugins 'php:^8.2' 'laravel/framework:^12.74' 'guzzlehttp/guzzle:^7.15.2' 'psr/container:^2.0' 'symfony/console:^6.4.51 || ^7.4' 'symfony/http-client:^7.4' 'symfony/yaml:^7.4' 'symfony/mailgun-mailer:^7.4' 'symfony/postmark-mailer:^7.4' 'symfony/event-dispatcher:^7.4'
+            composer require --dev --no-update --no-scripts --no-plugins 'nunomaduro/collision:^8.0'
+            composer config extra.symfony.require '^7.4'
+            composer update --with-all-dependencies --no-install --no-scripts --no-plugins --no-interaction
+          fi
+          composer validate --no-check-publish
+      - name: Audit candidate
+        run: composer audit --locked --no-dev
+      - name: Upload resolved manifest and lock for review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-candidate-${{ matrix.application }}
+          path: |
+            ${{ matrix.application }}/composer.json
+            ${{ matrix.application }}/composer.lock
+          if-no-files-found: error
+
+  integrate-argos:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feat/lot19-infrastructure-release-gates'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/lot19-infrastructure-release-gates
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          extensions: mbstring, pdo_sqlite, intl, bcmath, simplexml, zip, openssl, curl, gd
+      - name: Resolve and audit Argos lock
+        working-directory: airinter-id
+        run: |
+          composer update laravel/framework phpseclib/phpseclib 'symfony/*' web-auth/webauthn-lib --with-all-dependencies --no-install --no-scripts --no-plugins --no-interaction
+          composer validate --strict --no-check-publish
+          composer audit --locked --no-dev
+      - name: Commit only audited lock
+        run: |
+          git add airinter-id/composer.lock
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'fix(lot19.2): update Argos audited dependency lock'
+          git push origin HEAD:feat/lot19-infrastructure-release-gates
