@@ -5,6 +5,16 @@ namespace Promethee.Acars.Tests;
 
 public sealed class FlightRecorderRecoveryTests
 {
+    [Theory]
+    [InlineData("https://promethee.example", "https://promethee.example/", true)]
+    [InlineData("https://promethee.example", "https://other.example", false)]
+    [InlineData("https://promethee.example", "https://promethee.example:8443", false)]
+    [InlineData("https://promethee.example/old", "https://promethee.example/new", false)]
+    public void Recovery_server_identity_must_match(string recorded, string connected, bool expected)
+    {
+        Assert.Equal(expected, FlightRecorder.SameServer(recorded, connected));
+    }
+
     [Fact]
     public void Recorder_preserves_operation_identity_while_flight_is_active()
     {
