@@ -4,6 +4,7 @@ namespace Modules\Promethee\Services;
 
 use App\Models\Aircraft;
 use App\Models\Enums\AircraftState;
+use App\Models\Enums\PirepState;
 use App\Models\Pirep;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -60,8 +61,12 @@ class AircraftOperationalStateService
      */
     public function reconcile(Pirep $pirep): array
     {
-        $pirep->loadMissing('aircraft');
-        $aircraft = $pirep->aircraft;
+        return DB::transaction(function () use ($pirep) {
+        $pirep = Pirep::query()->lockForUpdate()->findOrFail($pirep->id);
+        if (!$pirep->submitted_at || !in_array((int) $pirep->state, [PirepState::PENDING, PirepState::ACCEPTED], true)) {
+            return ['updated' => false, 'reason' => 'NOT_FILED'];
+        }
+        $aircraft = Aircraft::query()->lockForUpdate()->find($pirep->aircraft_id);
         if (!$aircraft) return ['updated' => false, 'reason' => 'NO_AIRCRAFT'];
 
         $last = DB::table('promethee_telemetry')->where('pirep_id', $pirep->id)->latest('recorded_at')->first();
@@ -69,9 +74,16 @@ class AircraftOperationalStateService
 
         $payload = json_decode($last->payload, true) ?: [];
         $phase = strtoupper((string) ($payload['phase'] ?? ''));
-        $arrived = in_array($phase, ['LANDING', 'TAXI_IN', 'IN'], true) && ($payload['on_ground'] ?? true);
+        $arrived = $phase === 'IN' && ($payload['on_ground'] ?? null) === true;
 
         if (!$arrived) return ['updated' => false, 'reason' => 'NOT_ARRIVED'];
+
+        if (($aircraft->landing_time && CarbonImmutable::parse($aircraft->landing_time)->gt(CarbonImmutable::parse($last->recorded_at)))
+            || Pirep::query()->where('aircraft_id', $aircraft->id)->where('id', '!=', $pirep->id)
+                ->where('created_at', '>', $pirep->created_at)
+                ->whereIn('state', [PirepState::IN_PROGRESS, PirepState::PAUSED, PirepState::PENDING, PirepState::ACCEPTED])->exists()) {
+            return ['updated' => false, 'reason' => 'NEWER_OPERATION'];
+        }
 
         $before = $this->aircraftDto($aircraft);
         $aircraft->airport_id = $pirep->arr_airport_id;
@@ -90,6 +102,7 @@ class AircraftOperationalStateService
             'after' => $this->aircraftDto($aircraft),
             'flight_time_source' => 'phpvms_pirep_acceptance',
         ];
+        }, 3);
     }
 
     private function aircraftDto(Aircraft $aircraft): array
