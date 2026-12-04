@@ -115,13 +115,16 @@ app.MapPost("/api/recovery/abandon", async (PhpVmsClient client, FlightRecorder 
     if (!recorder.RecoveryAvailable) throw new InvalidOperationException("Aucun vol interrompu à abandonner.");
     if (!client.Connected) throw new InvalidOperationException("Reconnectez-vous à votre compte Air Inter avant de supprimer ce PIREP de Prométhée.");
     var flight = recorder.Flight ?? throw new InvalidOperationException("Aucun PIREP Hermès en cours à abandonner.");
-    await client.Delete("v1/pireps/" + Uri.EscapeDataString(flight.PirepId));
+    var remoteDeleted = FlightRecorder.SameServer(flight.Server, client.Server)
+        && await client.DeleteRecoveryPirep(flight.PirepId);
     recorder.AbandonRecovery();
-    return Results.Ok(new { archived = true, remoteDeleted = true, pirepId = flight.PirepId });
+    return Results.Ok(new { archived = true, remoteDeleted, pirepId = flight.PirepId });
 });
 app.MapPost("/api/abandon-pirep", async (PhpVmsClient client, FlightRecorder recorder) => {
     if (!client.Connected) throw new InvalidOperationException("Reconnectez-vous à votre compte Air Inter avant de supprimer ce PIREP de Prométhée.");
     var flight = recorder.Flight ?? throw new InvalidOperationException("Aucun PIREP Hermès en cours à abandonner.");
+    if (!FlightRecorder.SameServer(flight.Server, client.Server))
+        throw new InvalidOperationException("Ce vol appartient à un autre serveur Prométhée.");
     await client.Delete("v1/pireps/" + Uri.EscapeDataString(flight.PirepId));
     recorder.AbandonCurrent();
     return Results.Ok(new { archived = true, remoteDeleted = true, pirepId = flight.PirepId });
