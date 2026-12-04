@@ -2,6 +2,7 @@
 
 namespace App\Models\Observers;
 
+use App\Models\Journal;
 use App\Models\JournalTransaction;
 
 /**
@@ -20,40 +21,34 @@ class JournalTransactionObserver
     }
 
     /**
-     * After transaction is saved, adjust the journal balance
+     * Apply only the change in net value, not the entire amount on every save.
      */
     public function saved(JournalTransaction $transaction): void
     {
-        $journal = $transaction->journal;
-        if ($transaction['credit']) {
-            $balance = $journal->balance->toAmount();
-            $journal->balance = (int) $balance + $transaction->credit;
-        }
+        $current = (int) $transaction->credit - (int) $transaction->debit;
 
-        if ($transaction['debit']) {
-            $balance = $journal->balance->toAmount();
-            $journal->balance = (int) $balance - $transaction->debit;
-        }
+        $originalJournal = $transaction->getRawOriginal('journal_id');
 
-        $journal->save();
+        $original = (int) $transaction->getRawOriginal('credit') - (int) $transaction->getRawOriginal('debit');
+
+        if ($originalJournal !== null && (string) $originalJournal !== (string) $transaction->journal_id) {
+            $this->adjustBalance($originalJournal, -$original);
+            $this->adjustBalance($transaction->journal_id, $current);
+        } else {
+            $this->adjustBalance($transaction->journal_id, $current - $original);
+        }
     }
 
-    /**
-     * After transaction is deleted, adjust the balance on the journal
-     */
     public function deleted(JournalTransaction $transaction): void
     {
-        $journal = $transaction->journal;
-        if ($transaction['credit']) {
-            $balance = $journal->balance->toAmount();
-            $journal->balance = $balance - $transaction['credit'];
-        }
+        $this->adjustBalance($transaction->journal_id, (int) $transaction->debit - (int) $transaction->credit);
+    }
 
-        if ($transaction['debit']) {
-            $balance = $journal->balance->toAmount();
-            $journal->balance = $balance + $transaction['debit'];
+    private function adjustBalance($journalId, int $delta): void
+    {
+        if ($delta !== 0) {
+            // SQL arithmetic avoids overwriting a balance read by another writer.
+            Journal::query()->whereKey($journalId)->increment('balance', $delta);
         }
-
-        $journal->save();
     }
 }
