@@ -22,6 +22,7 @@ use App\Models\Acars;
 use App\Models\Aircraft;
 use App\Models\Enums\AcarsType;
 use App\Models\Enums\AircraftState;
+use App\Models\Enums\AircraftStatus;
 use App\Models\Enums\FlightType;
 use App\Models\Enums\PirepSource;
 use App\Models\Enums\PirepState;
@@ -124,7 +125,9 @@ class PirepService extends Service
 
         // See if this aircraft is available for flight
         /** @var Aircraft $aircraft */
-        $aircraft = $this->aircraftRepo->where('id', $pirep->aircraft_id)->where('state', AircraftState::PARKED)->first();
+        $aircraft = Aircraft::query()->whereKey($pirep->aircraft_id)
+            ->where('state', AircraftState::PARKED)
+            ->where('status', AircraftStatus::ACTIVE)->first();
         if ($aircraft === null) {
             throw new AircraftNotAvailable($pirep->aircraft);
         }
