@@ -104,12 +104,14 @@ public sealed class TelemetryService(ISimulatorConnector sim, FlightRecorder rec
                 facts = recorder.PendingFacts.Take(50).ToList();
             }
             if (flight is null || (pending.Count == 0 && events.Count == 0 && facts.Count == 0)) return 0;
+            if (!FlightRecorder.SameServer(flight.Server, client.Server))
+                throw new InvalidOperationException("Synchronisation refusée : ce vol appartient à un autre serveur Prométhée.");
             if (pending.Count > 0) {
                 try {
                     var telemetryPath = string.IsNullOrWhiteSpace(flight.OperationId)
                     ? $"promethee/pireps/{Uri.EscapeDataString(flight.PirepId)}/telemetry"
                     : $"v1/operations/{Uri.EscapeDataString(flight.OperationId)}/telemetry";
-                await client.Send(telemetryPath, new {
+                await client.SendForServer(flight.Server, telemetryPath, new {
                         samples = pending.Select(x => {
                         var raw = x.Snapshot;
                         return new {
@@ -176,17 +178,17 @@ public sealed class TelemetryService(ISimulatorConnector sim, FlightRecorder rec
                     // The detailed archive is optional during a rolling server
                     // upgrade. Standard ACARS positions below must still flow.
                 }
-                await client.Send($"pireps/{Uri.EscapeDataString(flight.PirepId)}/acars/positions", new { positions = pending.Select(x => new {
+                await client.SendForServer(flight.Server, $"pireps/{Uri.EscapeDataString(flight.PirepId)}/acars/positions", new { positions = pending.Select(x => new {
                     id=x.Sample.SampleId, lat=x.Sample.Lat, lon=x.Sample.Lon, altitude_msl=x.Sample.Altitude, altitude_agl=x.Sample.Agl,
                     gs=x.Sample.Gs, ias=x.Sample.Ias, vs=x.Sample.Vs, heading=x.Sample.Heading, fuel=x.Sample.Fuel, sim_time=x.Sample.RecordedAt, created_at=x.Sample.RecordedAt }) });
                 recorder.AcknowledgePositions(pending.Select(x => x.Sample.SampleId));
             }
             if (events.Count > 0) {
-                await client.Send($"pireps/{Uri.EscapeDataString(flight.PirepId)}/acars/events", new { events = events.Select(x => new { id=x.EventId, @event=x.Name, lat=x.Lat, lon=x.Lon, created_at=x.OccurredAt }) });
+                await client.SendForServer(flight.Server, $"pireps/{Uri.EscapeDataString(flight.PirepId)}/acars/events", new { events = events.Select(x => new { id=x.EventId, @event=x.Name, lat=x.Lat, lon=x.Lon, created_at=x.OccurredAt }) });
                 recorder.AcknowledgeEvents(events.Select(x => x.EventId));
             }
             if (facts.Count > 0 && !string.IsNullOrWhiteSpace(flight.OperationId)) {
-                await client.Send($"v1/operations/{Uri.EscapeDataString(flight.OperationId)}/sop/facts", new {
+                await client.SendForServer(flight.Server, $"v1/operations/{Uri.EscapeDataString(flight.OperationId)}/sop/facts", new {
                     facts = facts.Select(x => new {
                         fact_id = x.FactId,
                         code = x.Observation.Code,
