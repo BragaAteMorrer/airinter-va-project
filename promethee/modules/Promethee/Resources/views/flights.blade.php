@@ -2,6 +2,7 @@
 @section('title','Programme des vols')
 @push('styles')
 <link rel="stylesheet" href="{{ asset('promethee-assets/promethee-flight-results.css') }}?v={{ filemtime(public_path('promethee-assets/promethee-flight-results.css')) }}">
+<link rel="stylesheet" href="{{ asset('promethee-assets/promethee-flight-results-dark.css') }}?v={{ filemtime(public_path('promethee-assets/promethee-flight-results-dark.css')) }}">
 @endpush
 @section('content')
 <div class="ops-header compact">
