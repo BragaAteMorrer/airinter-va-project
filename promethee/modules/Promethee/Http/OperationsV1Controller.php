@@ -570,29 +570,39 @@ class OperationsV1Controller extends Controller
             'aircraft_type' => 'nullable|string|max:32|required_without:aircraft_id',
         ]);
 
-        $eligibility = $this->aircraft($bidId, $request)->getData(true)['data'] ?? [];
-        $available = collect($eligibility['available'] ?? []);
-        $selected = !empty($data['aircraft_id'])
-            ? $available->first(fn ($aircraft) => (string) ($aircraft['id'] ?? '') === (string) $data['aircraft_id'])
-            : $available
-                ->where('type_key', strtoupper(preg_replace('/[^A-Za-z0-9]+/', '', (string) $data['aircraft_type'])))
-                ->sortBy('registration')
-                ->first();
-        abort_if(!$selected, 409, 'Ce type d’appareil n’est pas autorisé ou aucun exemplaire n’est disponible pour cette opération.');
+        DB::transaction(function () use ($bid, $bidId, $request, $data) {
+            $bid = Bid::query()->lockForUpdate()->findOrFail($bid->id);
+            abort_if($this->operationPirep($bid), 409, 'Un PIREP existe déjà.');
+            $eligibility = $this->aircraft($bidId, $request)->getData(true)['data'] ?? [];
+            $available = collect($eligibility['available'] ?? []);
+            $selected = !empty($data['aircraft_id'])
+                ? $available->first(fn ($aircraft) => (string) ($aircraft['id'] ?? '') === (string) $data['aircraft_id'])
+                : $available
+                    ->where('type_key', strtoupper(preg_replace('/[^A-Za-z0-9]+/', '', (string) $data['aircraft_type'])))
+                    ->sortBy('registration')
+                    ->first();
+            abort_if(!$selected, 409, 'Ce type d’appareil n’est pas autorisé ou aucun exemplaire n’est disponible pour cette opération.');
 
-        $data['aircraft_id'] = (int) $selected['id'];
+            $data['aircraft_id'] = (int) $selected['id'];
+            Aircraft::query()->lockForUpdate()->findOrFail($data['aircraft_id']);
+            if (setting('bids.block_aircraft')) {
+                abort_if(Bid::query()->where('aircraft_id', $data['aircraft_id'])
+                    ->where('id', '!=', $bid->id)->lockForUpdate()->first(), 409, 'Cet appareil est déjà réservé.');
+            }
 
-        // Changing aircraft invalidates any active OFP linked to the previous
-        // aircraft. Do not silently switch once planning has started.
-        $existingOfp = $this->operationOfp($bid);
-        abort_if($existingOfp && (string) $bid->aircraft_id !== (string) $data['aircraft_id'], 409, 'Un OFP existe déjà pour cette opération. Supprimez-le avant de changer d’appareil.');
+            // Changing aircraft invalidates any active OFP linked to the previous
+            // aircraft. Do not silently switch once planning has started.
+            $existingOfp = $this->operationOfp($bid);
+            abort_if($existingOfp && (string) $bid->aircraft_id !== (string) $data['aircraft_id'], 409, 'Un OFP existe déjà pour cette opération. Supprimez-le avant de changer d’appareil.');
 
-        $aircraftChanged = (string) $bid->aircraft_id !== (string) $data['aircraft_id'];
-        $bid->aircraft_id = (int) $data['aircraft_id'];
-        $bid->save();
-        if ($aircraftChanged) {
-            DB::table('promethee_operation_aircraft_variants')->where('bid_id', $bid->id)->delete();
-        }
+            $aircraftChanged = (string) $bid->aircraft_id !== (string) $data['aircraft_id'];
+            $bid->aircraft_id = (int) $data['aircraft_id'];
+            $bid->save();
+            if ($aircraftChanged) {
+                DB::table('promethee_operation_aircraft_variants')->where('bid_id', $bid->id)->delete();
+            }
+
+        }, 3);
 
         $bid = $this->bid($bidId, $request);
         $ofp = $this->operationOfp($bid);

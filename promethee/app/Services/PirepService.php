@@ -20,6 +20,7 @@ use App\Exceptions\PirepError;
 use App\Exceptions\UserNotAtAirport;
 use App\Models\Acars;
 use App\Models\Aircraft;
+use App\Models\Bid;
 use App\Models\Enums\AcarsType;
 use App\Models\Enums\AircraftState;
 use App\Models\Enums\AircraftStatus;
@@ -127,9 +128,27 @@ class PirepService extends Service
         /** @var Aircraft $aircraft */
         $aircraft = Aircraft::query()->whereKey($pirep->aircraft_id)
             ->where('state', AircraftState::PARKED)
-            ->where('status', AircraftStatus::ACTIVE)->first();
+            ->first();
         if ($aircraft === null) {
             throw new AircraftNotAvailable($pirep->aircraft);
+        }
+
+        if ($aircraft->status !== AircraftStatus::ACTIVE) {
+            $ferryAuthorized = $aircraft->status === AircraftStatus::MAINTENANCE
+                && Module::has('Promethee') && Module::isEnabled('Promethee')
+                && !empty($pirep->flight_id)
+                && Bid::query()->where('user_id', $user->id)->where('flight_id', $pirep->flight_id)
+                    ->where('aircraft_id', $aircraft->id)->exists()
+                && app(\Modules\Promethee\Services\AirframeEmergencyFerryService::class)
+                    ->isAuthorized((int) $aircraft->id, (string) $pirep->flight_id);
+            if (!$ferryAuthorized) {
+                throw new AircraftNotAvailable($aircraft);
+            }
+            foreach ($fares as $fare) {
+                if ((int) $fare->count > 0) {
+                    throw new AircraftNotAvailable($aircraft);
+                }
+            }
         }
 
         // See if this aircraft is being used by another user's active simbrief ofp

@@ -145,4 +145,24 @@ final class CronTest extends TestCase
         $found_pirep = Pirep::find($pirep->id);
         $this->assertNotNull($found_pirep);
     }
+    public function test_expired_reservations_preserve_active_pireps(): void
+    {
+        $this->updateSetting('bids.expire_time', 1);
+        $user = User::factory()->create();
+        $flight = $this->addFlight($user);
+        $bid = app(\App\Services\BidService::class)->addBid($flight, $user);
+        \App\Models\Bid::whereKey($bid->id)->update(['created_at' => Carbon::now('UTC')->subHours(2)]);
+        $pirep = Pirep::factory()->create([
+            'user_id' => $user->id,
+            'flight_id' => $flight->id,
+            'state' => PirepState::IN_PROGRESS,
+        ]);
+        app(\App\Cron\Hourly\RemoveExpiredBids::class)->handle(new CronHourly());
+        $this->assertNotNull(\App\Models\Bid::find($bid->id));
+        $pirep->update(['state' => PirepState::CANCELLED]);
+        app(\App\Cron\Hourly\RemoveExpiredBids::class)->handle(new CronHourly());
+        $this->assertNull(\App\Models\Bid::find($bid->id));
+        $this->assertFalse($flight->fresh()->has_bid);
+    }
+
 }
