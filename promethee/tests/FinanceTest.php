@@ -1179,6 +1179,29 @@ final class FinanceTest extends TestCase
     /**
      * Test that all expenses are pulled properly
      */
+    public function test_monthly_expenses_skip_inactive_and_are_idempotent(): void
+    {
+        $airline = Airline::factory()->create();
+        $journal = $airline->journal ?: $airline->initJournal(setting('units.currency', 'USD'));
+        $active = Expense::factory()->create([
+            'airline_id' => $airline->id,
+            'type' => ExpenseType::MONTHLY,
+            'active' => true,
+        ]);
+        $inactive = Expense::factory()->create([
+            'airline_id' => $airline->id,
+            'type' => ExpenseType::MONTHLY,
+            'active' => false,
+        ]);
+
+        $service = app(RecurringFinanceService::class);
+        $service->processExpenses(ExpenseType::MONTHLY);
+        $service->processExpenses(ExpenseType::MONTHLY);
+
+        $this->assertSame(1, $journal->transactionsReferencingObjectQuery($active)->count());
+        $this->assertSame(0, $journal->transactionsReferencingObjectQuery($inactive)->count());
+    }
+
     public function test_pirep_finance_presentation_includes_only_its_repatriation_bonus(): void
     {
         [$user, $pirep] = $this->createFullPirep();
