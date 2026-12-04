@@ -416,6 +416,22 @@ final class HermesOperationLifecycleTest extends TestCase
         $this->assertNotContains($fx['operation_id'], array_column($this->operations($fx['user']), 'operation_id'));
     }
 
+    public function test_final_file_retry_returns_existing_pirep_without_replaying_filing(): void
+    {
+        $fx = $this->operationFixture();
+        $pirepId = $this->prefile($fx);
+        $this->telemetry($fx, 'CLIMB');
+        $this->telemetry($fx, 'IN', now()->addMinute());
+        $this->filePirep($fx['user'], $pirepId)->assertOk();
+
+        $before = Pirep::findOrFail($pirepId)->getRawOriginal();
+        \Illuminate\Support\Facades\Event::fake([\App\Events\PirepFiled::class]);
+        $this->filePirep($fx['user'], $pirepId)->assertOk();
+        \Illuminate\Support\Facades\Event::assertNotDispatched(\App\Events\PirepFiled::class);
+        $this->assertSame($before, Pirep::findOrFail($pirepId)->getRawOriginal());
+        $this->assertDatabaseMissing('bids', ['id' => $fx['bid']->id]);
+    }
+
     public function test_11_same_program_flight_can_create_a_new_operation_after_real_completion(): void
     {
         $fx = $this->operationFixture();
