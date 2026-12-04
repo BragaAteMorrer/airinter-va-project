@@ -37,7 +37,8 @@ class CompanyAccessService
 
     public function canAccessAirline(User $user, int $airlineId): bool
     {
-        return $this->flightMinutes($user) >= ($this->minimumHoursForAirline($airlineId) * 60);
+        return DB::table('airlines')->where('id', $airlineId)->where('active', true)->exists()
+            && $this->flightMinutes($user) >= ($this->minimumHoursForAirline($airlineId) * 60);
     }
 
     public function allowedAirlineIds(User $user): Collection
