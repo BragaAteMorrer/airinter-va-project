@@ -298,6 +298,37 @@ public sealed class FlightDataMonitoringTests
         Assert.DoesNotContain(after, x => x.Code.StartsWith("APPROACH_1000_", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void Descent_rate_does_not_count_first_compliant_or_unknown_sample()
+    {
+        foreach (var recoveredVs in new double?[] { -800, null })
+        {
+            var monitor = new FlightDataMonitor();
+            var t = DateTimeOffset.Parse("2026-10-07T20:00:00Z");
+            for (var second = 0; second <= 3; second++)
+                Assert.DoesNotContain(monitor.Process(Snapshot(t.AddSeconds(second), 800, -1200, 0, true, 20), FlightPhase.Final, []),
+                    x => x.Code == "APPROACH_DESCENT_RATE_UNSTABLE");
+            var recovered = Snapshot(t.AddSeconds(4), 750, -800, 0, true, 20) with { VerticalSpeedFeetPerMinute = recoveredVs };
+            Assert.DoesNotContain(monitor.Process(recovered, FlightPhase.Final, []),
+                x => x.Code == "APPROACH_DESCENT_RATE_UNSTABLE");
+        }
+    }
+
+    [Fact]
+    public void Paused_slew_and_nonfinite_g_force_do_not_trigger_maintenance()
+    {
+        var monitor = new FlightDataMonitor();
+        var t = DateTimeOffset.Parse("2026-10-07T20:00:00Z");
+        foreach (var sample in new[] {
+            new AircraftSnapshot(Guid.NewGuid(), t, OnGround: false, GForce: 4, Paused: true),
+            new AircraftSnapshot(Guid.NewGuid(), t.AddSeconds(1), OnGround: false, GForce: 4, SlewActive: true),
+            new AircraftSnapshot(Guid.NewGuid(), t.AddSeconds(2), OnGround: false, GForce: double.PositiveInfinity)
+        })
+            Assert.DoesNotContain(monitor.Process(sample, FlightPhase.Climb, []), x => x.Code.StartsWith("LOAD_FACTOR_"));
+        Assert.Contains(monitor.Process(new AircraftSnapshot(Guid.NewGuid(), t.AddSeconds(3), OnGround: false, GForce: 3), FlightPhase.Climb, []),
+            x => x.Code == "LOAD_FACTOR_MAINTENANCE");
+    }
+
     private static AircraftSnapshot GroundSnapshot(DateTimeOffset time, double groundSpeed) =>
         new(
             Guid.NewGuid(),
