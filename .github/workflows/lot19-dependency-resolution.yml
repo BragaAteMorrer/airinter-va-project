@@ -6,6 +6,11 @@ on:
       - '.github/workflows/lot19-dependency-resolution.yml'
       - 'airinter-id/composer.json'
       - 'promethee/composer.json'
+  pull_request:
+    paths:
+      - '.github/workflows/lot19-dependency-resolution.yml'
+      - 'airinter-id/composer.json'
+      - 'promethee/composer.json'
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,6 +43,10 @@ jobs:
             composer update aws/aws-sdk-php composer/composer guzzlehttp/guzzle guzzlehttp/psr7 laravel/framework league/commonmark league/flysystem mtdowling/jmespath.php phpseclib/phpseclib 'symfony/*' --with-all-dependencies --no-install --no-scripts --no-plugins --no-interaction
           fi
           composer validate --no-check-publish
+      - name: Emit verified lock as compact transport for review
+        if: success()
+        run: |
+          python3 -c 'import gzip,base64; print("LOCK_START"); print(base64.b64encode(gzip.compress(open("composer.lock","rb").read())).decode()); print("LOCK_END")'
       - name: Audit candidate
         run: composer audit --locked --no-dev
       - name: Upload resolved manifest and lock for review
