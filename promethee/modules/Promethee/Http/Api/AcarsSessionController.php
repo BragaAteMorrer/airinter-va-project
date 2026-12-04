@@ -44,16 +44,12 @@ class AcarsSessionController extends Controller
             'access_token' => ['required', 'string', 'max:8192'],
         ]);
 
-        $issuer = rtrim((string) env('ARGOS_ISSUER', 'https://argos.airinter-va.org'), '/');
+        $issuer = rtrim((string) config('services.airinter_id.issuer', 'https://argos.airinter-va.org'), '/');
 
         try {
-            // Prefer the dedicated API endpoint. Keep the historical OAuth
-            // userinfo route as a compatibility fallback while Argos deployments
-            // are upgraded. Retry 429/5xx briefly: Hermès metadata and token
-            // exchanges can otherwise hit the same short burst limiter.
             $response = $this->verifyArgosSession($issuer, $data['access_token']);
         } catch (\Throwable $exception) {
-            report($exception);
+            // Do not log request exceptions containing bearer credentials.
             return response()->json([
                 'error' => ['code' => '502', 'message' => 'Prométhée ne parvient pas à joindre Argos. Réessayez dans quelques secondes.'],
             ], 502);
@@ -97,35 +93,33 @@ class AcarsSessionController extends Controller
         }
 
         $argosState = mb_strtolower(trim((string) $response->json('state')));
-        if ($argosState !== '' && !in_array($argosState, ['active', 'on_leave'], true)) {
+        if (!in_array($argosState, ['active', 'on_leave'], true)) {
             return response()->json([
                 'error' => ['code' => '403', 'message' => 'Cette identité Argos ne peut pas actuellement utiliser Hermès.'],
             ], 403);
         }
 
-        // Argos is the identity authority. Resolve the immutable Prométhée
-        // identity link first; e-mail is only a compatibility fallback for an
-        // older Argos deployment that does not yet expose linked identities.
-        $linkedIdentity = collect((array) $response->json('identities', []))
-            ->first(fn ($identity) => is_array($identity)
-                && ($identity['provider'] ?? null) === 'promethee'
-                && !empty($identity['id']));
+        // Only Argos' explicit immutable link may identify a pilot.
+        $links = collect((array) $response->json('identities', []))
+            ->filter(fn ($identity) => is_array($identity)
+                && ($identity['provider'] ?? null) === 'promethee')->values();
+        if ($links->count() !== 1 || !is_scalar($links[0]['id'] ?? null)
+            || !ctype_digit((string) $links[0]['id'])) {
+            return response()->json([
+                'error' => ['code' => '403', 'message' => 'Une identité Prométhée unique et valide est requise.'],
+            ], 403);
+        }
 
-        if ($linkedIdentity) {
-            $user = User::query()->find($linkedIdentity['id']);
-            if ($user === null) {
-                return response()->json([
-                    'error' => ['code' => '403', 'message' => 'Le compte Prométhée lié à cette identité Argos est introuvable.'],
-                ], 403);
-            }
-        } else {
-            $email = mb_strtolower(trim((string) $response->json('email')));
-            if ($email === '') {
-                return response()->json([
-                    'error' => ['code' => '422', 'message' => 'Argos n’a renvoyé ni identité Prométhée liée ni adresse e-mail exploitable.'],
-                ], 422);
-            }
-            $user = User::whereRaw('LOWER(email) = ?', [$email])->first();
+        $user = User::query()->find($links[0]['id']);
+        if (!$user) {
+            return response()->json([
+                'error' => ['code' => '403', 'message' => 'Le compte Prométhée lié à cette identité Argos est introuvable.'],
+            ], 403);
+        }
+        if (filled($user->argos_subject) && !hash_equals((string) $user->argos_subject, $subject)) {
+            return response()->json([
+                'error' => ['code' => '403', 'message' => 'Le sujet Argos ne correspond pas au compte pilote.'],
+            ], 403);
         }
 
         if ($user === null || !in_array($user->state, [UserState::ACTIVE, UserState::ON_LEAVE], true)) {
@@ -139,43 +133,13 @@ class AcarsSessionController extends Controller
 
     private function verifyArgosSession(string $issuer, string $accessToken): \Illuminate\Http\Client\Response
     {
-        $paths = [
-            '/api/v1/hermes/session',
-            '/oauth/hermes/userinfo',
-        ];
-
-        $lastResponse = null;
-
-        foreach ($paths as $path) {
-            for ($attempt = 0; $attempt < 3; $attempt++) {
-                $response = Http::acceptJson()
-                    ->withToken($accessToken)
-                    ->timeout(10)
-                    ->get($issuer.$path);
-
-                $lastResponse = $response;
-
-                if ($response->successful() || in_array($response->status(), [401, 403], true)) {
-                    return $response;
-                }
-
-                // A 404/405 means this Argos deployment does not expose that
-                // compatibility endpoint; immediately try the next path.
-                if (in_array($response->status(), [404, 405], true)) {
-                    break;
-                }
-
-                if ($response->status() !== 429 && $response->status() < 500) {
-                    return $response;
-                }
-
-                if ($attempt < 2) {
-                    usleep((500 * (2 ** $attempt)) * 1000);
-                }
-            }
-        }
-
-        return $lastResponse ?? throw new \RuntimeException('Argos session verification returned no response.');
+        // Do not downgrade to a legacy endpoint which may not enforce scope.
+        return Http::acceptJson()
+            ->withToken($accessToken)
+            ->withOptions(['allow_redirects' => false])
+            ->connectTimeout(3)
+            ->timeout(8)
+            ->get($issuer.'/api/v1/hermes/session');
     }
 
     private function issueSession(User $user, string $authProvider = 'promethee', ?string $identitySubject = null): JsonResponse
