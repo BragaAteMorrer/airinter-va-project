@@ -12,6 +12,7 @@ use App\Services\FinanceService;
 use App\Support\Money;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Process all of the daily expenses and charge them
@@ -53,7 +54,7 @@ class RecurringFinanceService extends Service
     {
         $klass = 'Expense';
         if ($expense->ref_model) {
-            $ref = explode('\\', $expense->ref_model);
+            $ref = explode('\\', (string) $expense->ref_model);
             $klass = end($ref);
             $obj = $expense->getReferencedObject();
         }
@@ -87,7 +88,7 @@ class RecurringFinanceService extends Service
      */
     public function processExpenses(string $type = ExpenseType::DAILY): void
     {
-        $expenses = Expense::where(['type' => $type])->get();
+        $expenses = Expense::where(['type' => $type, 'active' => true])->get();
         $frequency = $type;
 
         $tag = 'expense_recurring';
@@ -100,66 +101,70 @@ class RecurringFinanceService extends Service
         /**
          * @var $expenses Expense[]
          */
+        $period = Carbon::now('UTC');
         foreach ($expenses as $expense) {
             // Apply the expenses to the appropriate journals
             $journals = $this->findJournals($expense);
             foreach ($journals as $journal) {
-                $amount = $expense->amount;
+                DB::transaction(function () use ($journal, $expense, $frequency, $tag, $period) {
+                    $journal = Journal::query()->lockForUpdate()->findOrFail($journal->id);
+                    $amount = $expense->amount;
 
-                // Has this expense already been charged? Check
-                // against this specific journal, on today
-                $w = [
-                    'journal_id'   => $journal->id,
-                    'ref_model'    => Expense::class,
-                    'ref_model_id' => $expense->id,
-                ];
+                    // Has this expense already been charged? Check
+                    // against this specific journal, on today
+                    $w = [
+                        'journal_id'   => $journal->id,
+                        'ref_model'    => Expense::class,
+                        'ref_model_id' => $expense->id,
+                    ];
 
-                $ref = explode('\\', $expense->ref_model);
-                $referenceType = end($ref);
+                    $ref = explode('\\', (string) $expense->ref_model);
+                    $referenceType = end($ref);
 
-                $period = Carbon::now('UTC');
-                $existing = JournalTransaction::where($w);
-                if ($frequency === ExpenseType::MONTHLY) {
-                    $existing->whereYear('post_date', $period->year)
-                        ->whereMonth('post_date', $period->month);
-                } else {
-                    $existing->whereDate('post_date', $period->toDateString());
-                }
-                $found = $existing->count(['id']);
-
-                if ($found > 0) {
-                    Log::info('Expense "'.$expense->name.'" already charged for this period, skipping');
-
-                    continue;
-                }
-
-                [$memo, $ta_group] = $this->getMemoAndGroup($expense);
-                if (empty($memo) || empty($ta_group)) {
-                    continue;
-                }
-
-                // Determine if this object actually belongs to this airline or not
-                if ($referenceType === 'Subfleet' || $referenceType === 'Aircraft') {
-                    $ref_model = $expense->ref_model()->with('airline')->first();
-                    if ($ref_model?->airline?->id !== $journal->morphed_id) {
-                        Log::info(
-                            $referenceType.' id '.$expense->ref_model_id.' does not belong to airline id '.$expense->airline_id.', skipping expense "'.$expense->name.'"'
-                        );
-
-                        continue;
+                    $existing = JournalTransaction::where($w);
+                    if ($frequency === ExpenseType::MONTHLY) {
+                        $existing->whereYear('post_date', $period->year)
+                            ->whereMonth('post_date', $period->month);
+                    } else {
+                        $existing->whereDate('post_date', $period->toDateString());
                     }
-                }
+                    $found = $existing->lockForUpdate()->first(['id']);
 
-                $this->financeSvc->debitFromJournal(
-                    $journal,
-                    Money::createFromAmount($amount),
-                    $expense,
-                    $memo,
-                    $ta_group,
-                    $tag
-                );
+                    if ($found !== null) {
+                        Log::info('Expense "'.$expense->name.'" already charged for this period, skipping');
 
-                Log::info('Expense memo: "'.$memo.'"; group: "'.$ta_group.'" charged!');
+                        return;
+                    }
+
+                    [$memo, $ta_group] = $this->getMemoAndGroup($expense);
+                    if (empty($memo) || empty($ta_group)) {
+                        return;
+                    }
+
+                    // Determine if this object actually belongs to this airline or not
+                    if ($referenceType === 'Subfleet' || $referenceType === 'Aircraft') {
+                        $ref_model = $expense->ref_model()->with('airline')->first();
+                        if (!$ref_model?->airline || (string) $ref_model->airline->id !== (string) $journal->morphed_id) {
+                            Log::info(
+                                $referenceType.' id '.$expense->ref_model_id.' does not belong to airline id '.$expense->airline_id.', skipping expense "'.$expense->name.'"'
+                            );
+
+                            return;
+                        }
+                    }
+
+                    $this->financeSvc->debitFromJournal(
+                        $journal,
+                        Money::createFromAmount($amount),
+                        $expense,
+                        $memo,
+                        $ta_group,
+                        $tag,
+                        $period
+                    );
+
+                    Log::info('Expense memo: "'.$memo.'"; group: "'.$ta_group.'" charged!');
+                });
             }
         }
     }
