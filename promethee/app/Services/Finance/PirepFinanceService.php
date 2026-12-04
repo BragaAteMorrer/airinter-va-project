@@ -24,6 +24,7 @@ use App\Services\FareService;
 use App\Services\FinanceService;
 use App\Support\Math;
 use App\Support\Money;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class PirepFinanceService extends Service
@@ -52,38 +53,43 @@ class PirepFinanceService extends Service
      */
     public function processFinancesForPirep(Pirep $pirep)
     {
-        if (!$pirep->airline->journal) {
-            $pirep->airline->journal = $pirep->airline->initJournal(setting('units.currency', 'USD'));
-        }
+        return DB::transaction(function () use ($pirep) {
+            // Serialize financial rebuilds for the same persisted report.
+            Pirep::query()->lockForUpdate()->findOrFail($pirep->getKey());
 
-        if (!$pirep->user->journal) {
-            $pirep->user->journal = $pirep->user->initJournal(setting('units.currency', 'USD'));
-        }
+            if (!$pirep->airline->journal) {
+                $pirep->airline->journal = $pirep->airline->initJournal(setting('units.currency', 'USD'));
+            }
 
-        // Clean out the expenses first
-        $this->deleteFinancesForPirep($pirep);
+            if (!$pirep->user->journal) {
+                $pirep->user->journal = $pirep->user->initJournal(setting('units.currency', 'USD'));
+            }
 
-        Log::info('Finance: Starting PIREP pay for '.$pirep->id);
+            // Clean out the expenses first
+            $this->deleteFinancesForPirep($pirep);
 
-        // Now start and pay from scratch
-        $this->payFuelCosts($pirep);
-        $this->payFaresForPirep($pirep);
-        $this->payFaresEventsForPirep($pirep);
-        $this->payExpensesForSubfleet($pirep);
-        $this->payExpensesForPirep($pirep);
-        $this->payAirportExpensesForPirep($pirep);
-        $this->payExpensesEventsForPirep($pirep);
-        $this->payGroundHandlingForPirep($pirep);
-        $this->payPilotForPirep($pirep);
+            Log::info('Finance: Starting PIREP pay for '.$pirep->id);
 
-        $pirep->airline->journal->refresh();
-        $pirep->user->journal->refresh();
+            // Now start and pay from scratch
+            $this->payFuelCosts($pirep);
+            $this->payFaresForPirep($pirep);
+            $this->payFaresEventsForPirep($pirep);
+            $this->payExpensesForSubfleet($pirep);
+            $this->payExpensesForPirep($pirep);
+            $this->payAirportExpensesForPirep($pirep);
+            $this->payExpensesEventsForPirep($pirep);
+            $this->payGroundHandlingForPirep($pirep);
+            $this->payPilotForPirep($pirep);
 
-        // Recalculate balances...
-        $this->journalRepo->recalculateBalance($pirep->airline->journal);
-        $this->journalRepo->recalculateBalance($pirep->user->journal);
+            $pirep->airline->journal->refresh();
+            $pirep->user->journal->refresh();
 
-        return $pirep;
+            // Recalculate balances...
+            $this->journalRepo->recalculateBalance($pirep->airline->journal);
+            $this->journalRepo->recalculateBalance($pirep->user->journal);
+
+            return $pirep;
+        });
     }
 
     public function deleteFinancesForPirep(Pirep $pirep): void
