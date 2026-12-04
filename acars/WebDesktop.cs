@@ -29,6 +29,7 @@ public sealed class PrometheeWindow : Window
     private readonly HermesEfbBridge efb;
     private readonly ArgosDesktopAuth argos = new();
     private readonly WebView2 web = new();
+    private readonly System.Threading.SemaphoreSlim flightLifecycleGate = new(1, 1);
     private bool ticking; private DateTimeOffset nextDatalinkPollAt = DateTimeOffset.MinValue;
     public PrometheeWindow()
     {
@@ -166,9 +167,9 @@ public sealed class PrometheeWindow : Window
         if (route == "/api/datalink/ack")
             return await DatalinkAck(uri, body);
         if (route == "/api/cancel-operation")
-            return await CancelOperation(uri);
+            return await WithFlightLifecycle(() => CancelOperation(uri));
         if (route == "/api/delete-pirep")
-            return await DeletePirep(uri);
+            return await WithFlightLifecycle(() => DeletePirep(uri));
         // Compatibility with pre-1.0.1 web assets which queried /api/flights.
         // Keep this alias so a stale WebView2 cache cannot fall through to
         // "Commande ACARS inconnue." after the backend gained /api/v1/flights.
@@ -183,6 +184,24 @@ public sealed class PrometheeWindow : Window
             return await client.Send(remote + uri.Query);
         }
 
+        if (route is "/api/start" or "/api/pause" or "/api/prepare-file" or "/api/resume"
+            or "/api/recovery/resume" or "/api/recovery/abandon" or "/api/abandon-pirep"
+            or "/api/file" or "/api/logout" or "/api/login" or "/api/login/argos")
+            return await WithFlightLifecycle(() => RouteLocal(route, body));
+
+        return await RouteLocal(route, body);
+    }
+
+    private async Task<object> WithFlightLifecycle(Func<Task<object>> action)
+    {
+        if (!await flightLifecycleGate.WaitAsync(0))
+            throw new InvalidOperationException("Une opération Hermès est déjà en cours. Attendez sa confirmation.");
+        try { return await action(); }
+        finally { flightLifecycleGate.Release(); }
+    }
+
+    private async Task<object> RouteLocal(string route, JsonElement? body)
+    {
         return route switch {
             "/api/status" => Status(), "/api/about" => About(), "/api/login" => await Login(body), "/api/login/argos" => await LoginWithArgos(), "/api/logout" => await Logout(),
             "/api/start" => Start(body), "/api/pause" => Pause(), "/api/prepare-file" => PrepareFile(), "/api/resume" => Resume(),
