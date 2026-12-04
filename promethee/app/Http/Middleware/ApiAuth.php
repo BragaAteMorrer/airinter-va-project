@@ -54,6 +54,28 @@ class ApiAuth implements Middleware
                     if (property_exists($tokenRecord, 'identity_subject') && filled($tokenRecord->identity_subject)) {
                         $authContext['identity_subject'] = (string) $tokenRecord->identity_subject;
                     }
+                    if ($provider === 'argos') {
+                        $encrypted = \Illuminate\Support\Facades\Cache::get('argos:acars:'.$tokenRecord->token_hash);
+                        if (!$encrypted || !$user) {
+                            return $this->unauthorized('Argos session requires reconnection');
+                        }
+                        try {
+                            $upstream = \Illuminate\Support\Facades\Crypt::decryptString($encrypted);
+                            $verifier = app(\App\Services\ArgosSessionVerifier::class);
+                            $response = $verifier->verify($upstream);
+                        } catch (\Throwable $exception) {
+                            return response()->json(['error' => ['code' => '503', 'message' => 'Argos temporarily unavailable']], 503);
+                        }
+                        if (in_array($response->status(), [401, 403], true)
+                            || ($response->successful() && !$verifier->matches((array) $response->json(), (string) $tokenRecord->identity_subject, (string) $user->id))) {
+                            DB::table('acars_access_tokens')->where('id', $tokenRecord->id)->update(['revoked_at' => now()]);
+                            \Illuminate\Support\Facades\Cache::forget('argos:acars:'.$tokenRecord->token_hash);
+                            return $this->unauthorized('Argos session revoked');
+                        }
+                        if (!$response->successful()) {
+                            return response()->json(['error' => ['code' => '503', 'message' => 'Argos temporarily unavailable']], 503);
+                        }
+                    }
                     DB::table('acars_access_tokens')->where('id', $tokenRecord->id)->update([
                         'last_used_at' => now(),
                     ]);
