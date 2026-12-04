@@ -25,7 +25,20 @@ class PrometheeUserImporter
                     }
 
                     DB::transaction(function () use ($legacy, $email, &$stats, $syncPasswords, $progress) {
-                        $user = User::query()->where('email', $email)->first();
+                        $identity = LegacyIdentity::query()->where('provider', 'promethee')
+                            ->where('external_user_id', (string) $legacy->id)->lockForUpdate()->first();
+                        $user = $identity
+                            ? User::query()->lockForUpdate()->findOrFail($identity->user_id)
+                            : User::query()->where('email', $email)->lockForUpdate()->first();
+                        if (!$identity && $user && LegacyIdentity::query()->where('provider', 'promethee')
+                            ->where('user_id', $user->id)->exists()) {
+                            $stats['skipped']++;
+                            return;
+                        }
+                        if ($identity && User::query()->where('email', $email)->where('id', '!=', $user->id)->exists()) {
+                            $stats['skipped']++;
+                            return;
+                        }
                         $created = false;
 
                         if (!$user) {
@@ -48,6 +61,7 @@ class PrometheeUserImporter
                                 default => 'suspended',
                             };
 
+                        $previousAccess = $user->exists && $user->canUseSso();
                         $user->display_name = (string) $legacy->name;
                         $user->preferred_locale ??= 'fr';
                         $user->timezone = filled($legacy->timezone ?? null) ? (string) $legacy->timezone : 'Europe/Paris';
@@ -65,6 +79,9 @@ class PrometheeUserImporter
                         }
 
                         $user->save();
+                        if ($previousAccess && !$user->canUseSso()) {
+                            app(AccountSecurityService::class)->revokeOtherSecurityContexts($user);
+                        }
 
                         $identity = LegacyIdentity::firstOrNew([
                             'provider' => 'promethee',
