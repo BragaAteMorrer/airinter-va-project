@@ -3,6 +3,7 @@
 namespace Modules\Promethee\Services;
 
 use App\Models\Aircraft;
+use App\Models\Enums\AircraftState;
 use App\Models\Pirep;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -261,9 +262,13 @@ class EngineMaintenanceService
                 throw new RuntimeException('Le moteur doit être monté sur un appareil afin de déterminer le site technique.');
             }
 
-            $aircraft = Aircraft::find($installation->aircraft_id);
+            $aircraft = Aircraft::query()->lockForUpdate()->find($installation->aircraft_id);
             if (!$aircraft) {
                 throw new RuntimeException('Appareil introuvable.');
+            }
+
+            if ((int) $aircraft->state !== AircraftState::PARKED) {
+                throw new RuntimeException('L’appareil doit être au parking pour une révision moteur.');
             }
 
             $site = DB::table('promethee_operational_bases')
@@ -308,6 +313,10 @@ class EngineMaintenanceService
 
             if (!$engine || !$aircraft) {
                 throw new RuntimeException('Moteur ou appareil introuvable.');
+            }
+
+            if ((int) $aircraft->state !== AircraftState::PARKED) {
+                throw new RuntimeException('L’appareil doit être au parking pour remplacer un moteur.');
             }
 
             $profile = DB::table('promethee_engine_profiles')->where('id', $engine->engine_profile_id)->first();

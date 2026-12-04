@@ -692,7 +692,8 @@ class AirframeMaintenanceService
         return DB::transaction(function () use ($aircraftId, $force, $userId) {
             $state = DB::table('promethee_airframe_maintenance')->where('aircraft_id', $aircraftId)->lockForUpdate()->first();
             $aircraft = Aircraft::query()->lockForUpdate()->find($aircraftId);
-            if (!$state || !$aircraft || !$state->active_check) {
+            if (!$state || !$aircraft || !$state->active_check
+                || (int) $aircraft->state !== AircraftState::PARKED) {
                 return false;
             }
             if (!$force && (!$state->active_due_at || now()->lt($state->active_due_at))) {
