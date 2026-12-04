@@ -959,6 +959,24 @@ final class FinanceTest extends TestCase
         $this->assertEquals($before, (clone $query)->orderBy('id')->get()->toArray());
     }
 
+    public function test_removing_pirep_finances_reconciles_affected_journal_balances(): void
+    {
+        [, $pirep] = $this->createFullPirep();
+        $this->financeSvc->processFinancesForPirep($pirep);
+        $journals = Journal::query()->whereIn('id', [
+            $pirep->airline->journal->id,
+            $pirep->user->journal->id,
+        ])->get();
+        $this->assertCount(2, $journals);
+        $this->financeSvc->deleteFinancesForPirep($pirep);
+        $this->assertCount(0, app(JournalRepository::class)->getAllForObject($pirep)['transactions']);
+
+        foreach ($journals as $journal) {
+            $journal->refresh();
+            $this->assertEquals($journal->getBalance()->getAmount(), $journal->balance->getAmount());
+        }
+    }
+
     public function test_pirep_finances(): void
     {
         $journalRepo = app(JournalRepository::class);
