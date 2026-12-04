@@ -163,4 +163,63 @@ final class ArgosAcarsIdentityTest extends TestCase
             ->count());
     }
 
+
+    private function exchangeForPilot(User $pilot): string
+    {
+        Http::fake([
+            'https://argos.airinter-va.org/api/v1/hermes/session' => Http::response([
+                'sub' => 'lot18-pilot-'.$pilot->id,
+                'state' => 'active',
+                'email' => $pilot->email,
+                'identities' => [['provider' => 'promethee', 'id' => (string) $pilot->id]],
+            ], 200),
+        ]);
+
+        return $this->postJson('/api/acars/argos', ['access_token' => 'lot18-test-token'])
+            ->assertOk()->json('data.access_token');
+    }
+
+    public function test_invalid_bearer_cannot_downgrade_to_valid_legacy_key(): void
+    {
+        $pilot = User::factory()->create(['state' => UserState::ACTIVE]);
+        $this->getJson('/api/v1/me', ['x-api-key' => $pilot->api_key])->assertOk();
+        foreach (['Bearer invalid-token', 'bearer invalid-token', 'Bearer'] as $authorization) {
+            $this->getJson('/api/v1/me', [
+                'Authorization' => $authorization,
+                'x-api-key' => $pilot->api_key,
+            ])->assertUnauthorized();
+        }
+    }
+
+    public function test_argos_exchange_and_local_revocation_preserve_identity_boundary(): void
+    {
+        $pilot = User::factory()->create(['state' => UserState::ACTIVE]);
+        $other = User::factory()->create(['state' => UserState::ACTIVE]);
+        $token = $this->exchangeForPilot($pilot);
+        $headers = ['Authorization' => 'Bearer '.$token, 'x-api-key' => $other->api_key];
+
+        $this->getJson('/api/v1/me', $headers)->assertOk()
+            ->assertJsonPath('data.id', $pilot->id)
+            ->assertJsonPath('data.auth.provider', 'argos');
+        $this->deleteJson('/api/acars/session', [], $headers)->assertOk();
+        $this->assertNotNull(DB::table('acars_access_tokens')
+            ->where('token_hash', hash('sha256', $token))->value('revoked_at'));
+        $this->getJson('/api/v1/me', $headers)->assertUnauthorized();
+    }
+
+    public function test_expired_local_token_cannot_authenticate(): void
+    {
+        $pilot = User::factory()->create(['state' => UserState::ACTIVE]);
+        $token = $this->exchangeForPilot($pilot);
+        DB::table('acars_access_tokens')->where('token_hash', hash('sha256', $token))
+            ->update(['expires_at' => now()->subMinute()]);
+        $this->getJson('/api/v1/me', ['Authorization' => 'Bearer '.$token])->assertUnauthorized();
+    }
+
+    public function test_argos_unavailable_never_issues_local_credentials(): void
+    {
+        Http::fake(fn () => throw new \\Illuminate\\Http\\Client\\ConnectionException('Simulated outage'));
+        $this->postJson('/api/acars/argos', ['access_token' => 'outage-token'])->assertStatus(502);
+        $this->assertSame(0, DB::table('acars_access_tokens')->where('auth_provider', 'argos')->count());
+    }
 }
