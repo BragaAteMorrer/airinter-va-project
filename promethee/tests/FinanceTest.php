@@ -1311,68 +1311,35 @@ final class FinanceTest extends TestCase
         $this->assertContains('Prime de rapatriement', $report['rows']->pluck('label')->all());
     }
 
-    public function test_pirep_expenses_nightly()
+    public function test_pirep_expenses_nightly(): void
     {
-        /** @var JournalRepository $journalRepo */
-        $journalRepo = app(JournalRepository::class);
-
-        /** @var Airline $airline */
         $airline = Airline::factory()->create();
-
-        /** @var Airline $airline2 */
         $airline2 = Airline::factory()->create();
+        $journal1 = $airline->initJournal();
+        $journal2 = $airline2->initJournal();
 
-        Expense::factory()->create([
-            'airline_id' => null,
-            'type'       => ExpenseType::DAILY,
+        $global = Expense::factory()->create([
+            'airline_id' => null, 'type' => ExpenseType::DAILY, 'active' => true, 'amount' => 100,
+        ]);
+        $specific = Expense::factory()->create([
+            'airline_id' => $airline->id, 'type' => ExpenseType::DAILY, 'active' => true, 'amount' => 200,
+        ]);
+        $other = Expense::factory()->create([
+            'airline_id' => $airline2->id, 'type' => ExpenseType::DAILY, 'active' => true, 'amount' => 300,
         ]);
 
-        Expense::factory()->create([
-            'airline_id' => $airline->id,
-            'type'       => ExpenseType::DAILY,
-        ]);
+        $service = app(RecurringFinanceService::class);
+        $service->processExpenses(ExpenseType::DAILY);
+        $service->processExpenses(ExpenseType::DAILY);
 
-        Expense::factory()->create([
-            'airline_id' => $airline2->id,
-            'type'       => ExpenseType::DAILY,
-        ]);
-
-        Expense::factory()->create([
-            'airline_id' => null,
-            'type'       => ExpenseType::DAILY,
-        ]);
-
-        /*
-         * Test the subfleet class
-         */
-
-        $subfleet = Subfleet::factory()->create();
-        $subfleet2 = Subfleet::factory()->create();
-
-        /** @var FinanceService $financeSvc */
-        $financeSvc = app(FinanceService::class);
-
-        $exp = Expense::factory()->make([
-            'airline_id' => null,
-            'type'       => ExpenseType::DAILY,
-        ]);
-
-        $financeSvc->addExpense($exp->toArray(), $subfleet);
-
-        [$user, $pirep, $fares] = $this->createFullPirep();
-        $pirep = $this->pirepSvc->accept($pirep);
-
-        // $transactions = $journalRepo->getAllForObject($pirep);
-        $txn_airline1 = $journalRepo->getAllForObject($airline);
-        $txn_airline2 = $journalRepo->getAllForObject($airline2);
-
-        /** @var RecurringFinanceService $recurringFService */
-        $recurringFService = app(RecurringFinanceService::class);
-        $recurringFService->processExpenses(ExpenseType::DAILY);
-
-        $txn_airline1 = $journalRepo->getAllForObject($airline);
-        $txn_airline2 = $journalRepo->getAllForObject($airline2);
-        // dd($txn_airline1);
+        foreach ([[$journal1, $global, 100], [$journal2, $global, 100],
+                  [$journal1, $specific, 200], [$journal2, $other, 300]] as [$journal, $expense, $amount]) {
+            $entries = $journal->transactionsReferencingObjectQuery($expense)->get();
+            $this->assertCount(1, $entries);
+            $this->assertSame((int) Money::createFromAmount($amount)->getAmount(), (int) $entries->first()->debit);
+        }
+        $this->assertSame(0, $journal2->transactionsReferencingObjectQuery($specific)->count());
+        $this->assertSame(0, $journal1->transactionsReferencingObjectQuery($other)->count());
     }
 
     public function test_recurring_expenses_are_charged_once_per_period(): void
