@@ -31,8 +31,8 @@ Route::get('/.well-known/oauth-authorization-server', [ProviderController::class
 Route::get('/.well-known/jwks.json', [ProviderController::class, 'jwks'])->name('oidc.jwks');
 Route::get('/.well-known/hermes-client', [ProviderController::class, 'hermesClient'])->name('oidc.hermes-client');
 Route::get('/hermes/client-config', [ProviderController::class, 'hermesClient'])->name('hermes.client-config');
-Route::middleware('auth:api')->get('/oauth/userinfo', [ProviderController::class, 'userinfo'])->name('oidc.userinfo');
-Route::middleware('auth:api')->get('/oauth/hermes/userinfo', [ProviderController::class, 'hermesUserinfo'])->name('oidc.hermes-userinfo');
+Route::middleware(['auth:api', \App\Http\Middleware\EnsureActiveIdentity::class])->get('/oauth/userinfo', [ProviderController::class, 'userinfo'])->name('oidc.userinfo');
+Route::middleware(['auth:api', \App\Http\Middleware\EnsureActiveIdentity::class])->get('/oauth/hermes/userinfo', [ProviderController::class, 'hermesUserinfo'])->name('oidc.hermes-userinfo');
 
 Route::middleware('guest')->group(function () {
     Route::get('/register', [RegistrationController::class, 'create'])->name('register');
@@ -48,11 +48,11 @@ Route::middleware('guest')->group(function () {
     Route::post('/reset-password', [PasswordResetController::class, 'reset'])->name('password.update.reset');
 });
 
-Route::middleware('auth')->get('/auth/passkey/complete', function () {
+Route::middleware(['auth', \App\Http\Middleware\EnsureActiveIdentity::class])->get('/auth/passkey/complete', function () {
     return redirect()->intended(route('account'));
 })->name('auth.passkey.complete');
 
-Route::middleware('auth')->group(function () {
+Route::middleware(['auth', \App\Http\Middleware\EnsureActiveIdentity::class])->group(function () {
     Route::get('/account', AccountController::class)->name('account');
     Route::get('/account/activity', [AccountActivityController::class, 'index'])->name('account.activity');
     Route::post('/account/activity/{event}/report', [AccountActivityController::class, 'report'])->middleware('throttle:5,1')->name('account.activity.report');
