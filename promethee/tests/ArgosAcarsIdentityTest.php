@@ -214,7 +214,7 @@ final class ArgosAcarsIdentityTest extends TestCase
 
     public function test_argos_unavailable_never_issues_local_credentials(): void
     {
-        Http::fake(fn () => throw new \\Illuminate\\Http\\Client\\ConnectionException('Simulated outage'));
+        Http::fake(fn () => throw new \Illuminate\Http\Client\ConnectionException('Simulated outage'));
         $this->postJson('/api/acars/argos', ['access_token' => 'outage-token'])->assertStatus(502);
         $this->assertSame(0, DB::table('acars_access_tokens')->where('auth_provider', 'argos')->count());
     }
