@@ -141,7 +141,7 @@ class AcarsSessionController extends Controller
             $user->save();
         }
 
-        return $this->issueSession($user, 'argos', $subject);
+        return $this->issueSession($user, 'argos', $subject, $data['access_token']);
     }
 
     private function verifyArgosSession(string $issuer, string $accessToken): \Illuminate\Http\Client\Response
@@ -155,7 +155,7 @@ class AcarsSessionController extends Controller
             ->get($issuer.'/api/v1/hermes/session');
     }
 
-    private function issueSession(User $user, string $authProvider = 'promethee', ?string $identitySubject = null): JsonResponse
+    private function issueSession(User $user, string $authProvider = 'promethee', ?string $identitySubject = null, ?string $upstreamToken = null): JsonResponse
     {
         $expiresAt = now()->addHours(12);
         $plainToken = bin2hex(random_bytes(32));
@@ -181,6 +181,14 @@ class AcarsSessionController extends Controller
             $row['identity_subject'] = $identitySubject;
         }
 
+        if ($authProvider === 'argos') {
+            \Illuminate\Support\Facades\Cache::put(
+                'argos:acars:'.$row['token_hash'],
+                \Illuminate\Support\Facades\Crypt::encryptString($upstreamToken),
+                $expiresAt
+            );
+        }
+
         DB::table('acars_access_tokens')->insert($row);
 
         return response()->json(['data' => [
@@ -195,6 +203,7 @@ class AcarsSessionController extends Controller
     {
         $token = trim((string) preg_replace('/^Bearer\\s+/i', '', (string) $request->header('Authorization')));
         if ($token !== '') {
+            \Illuminate\Support\Facades\Cache::forget('argos:acars:'.hash('sha256', $token));
             DB::table('acars_access_tokens')->where('token_hash', hash('sha256', $token))->update([
                 'revoked_at'  => now(),
                 'updated_at'  => now(),
