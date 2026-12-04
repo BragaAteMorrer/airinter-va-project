@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Contracts\Service;
 use App\Exceptions\AircraftNotAvailable;
+use App\Exceptions\AircraftNotAtAirport;
 use App\Exceptions\BidExistsForAircraft;
 use App\Exceptions\BidExistsForFlight;
 use App\Exceptions\UserBidLimit;
@@ -144,6 +145,11 @@ class BidService extends Service
 
             if ($aircraft && $aircraft->status !== AircraftStatus::ACTIVE) {
                 throw new AircraftNotAvailable($aircraft);
+            }
+
+            if ($aircraft && setting('pireps.only_aircraft_at_dpt_airport', false)
+                && strtoupper((string) $aircraft->airport_id) !== strtoupper((string) $flight->dpt_airport_id)) {
+                throw new AircraftNotAtAirport($aircraft);
             }
 
             // Get all of the bids for this user. See if they're allowed to have multiple
