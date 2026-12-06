@@ -568,6 +568,7 @@ class OperationsV1Controller extends Controller
         $data = $request->validate([
             'aircraft_id' => 'nullable|integer|required_without:aircraft_type',
             'aircraft_type' => 'nullable|string|max:32|required_without:aircraft_id',
+            'replace_ofp' => 'sometimes|boolean',
         ]);
 
         DB::transaction(function () use ($bid, $bidId, $request, $data) {
@@ -593,7 +594,15 @@ class OperationsV1Controller extends Controller
             // Changing aircraft invalidates any active OFP linked to the previous
             // aircraft. Do not silently switch once planning has started.
             $existingOfp = $this->operationOfp($bid);
-            abort_if($existingOfp && (string) $bid->aircraft_id !== (string) $data['aircraft_id'], 409, 'Un OFP existe déjà pour cette opération. Supprimez-le avant de changer d’appareil.');
+            if ($existingOfp && (string) $bid->aircraft_id !== (string) $data['aircraft_id']) {
+                abort_unless(!empty($data['replace_ofp']), 409, 'Un OFP existe déjà pour cette opération. Confirmez son remplacement avant de changer d’appareil.');
+                // Only discard the unfiled OFP for this reservation, never an attached PIREP.
+                SimBrief::query()->where('user_id', $bid->user_id)
+                    ->where('flight_id', $bid->flight_id)->where('aircraft_id', $bid->aircraft_id)
+                    ->whereNull('pirep_id')
+                    ->when($bid->created_at, fn ($query) => $query->where('updated_at', '>=', $bid->created_at))
+                    ->delete();
+            }
 
             $aircraftChanged = (string) $bid->aircraft_id !== (string) $data['aircraft_id'];
             $bid->aircraft_id = (int) $data['aircraft_id'];

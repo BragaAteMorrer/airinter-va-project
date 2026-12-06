@@ -293,8 +293,12 @@ function populateAircraftInstances(typeKey, preferredAircraftId = null) {
 
   const available = Array.isArray(aircraftEligibility?.available) ? aircraftEligibility.available : [];
   const filtered = available
-    .filter(aircraft => String(aircraft.type_key || '') === String(typeKey || ''))
-    .sort((a, b) => String(a.registration || '').localeCompare(String(b.registration || ''), 'fr'));
+    .filter(aircraft => String(aircraft.type_key || '') === String(typeKey || ''));
+  if (preferredAircraftId && selectedAircraft?.id && String(selectedAircraft.id) === String(preferredAircraftId)
+      && !filtered.some(aircraft => String(aircraft.id) === String(preferredAircraftId))) {
+    filtered.push(selectedAircraft);
+  }
+  filtered.sort((a, b) => String(a.registration || '').localeCompare(String(b.registration || ''), 'fr'));
 
   select.replaceChildren();
   const choose = document.createElement('option');
