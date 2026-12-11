@@ -15,12 +15,12 @@ const call = (path, body) => new Promise((resolve, reject) => {
     return;
   }
   const id = crypto.randomUUID();
-  const timeoutMs = path === '/api/login/argos' ? 5 * 60 * 1000 : 15000;
+  const timeoutMs = ['/api/login/argos', '/api/file', '/api/sync'].includes(path) ? 300000 : path === '/api/status' ? 15000 : 90000;
   const timer = setTimeout(() => {
     chrome.webview.removeEventListener('message', onMessage);
     reject(new Error(path === '/api/login/argos'
       ? 'La connexion Argos a expiré. Relancez-la puis terminez l’authentification dans votre navigateur.'
-      : 'Hermès n’a reçu aucune réponse du backend local après 15 secondes.'));
+      : path === '/api/file' ? 'Confirmation du dépôt non reçue. Vérifiez le PIREP dans Prométhée avant toute nouvelle tentative.' : `Hermès n’a reçu aucune réponse du backend local après ${timeoutMs / 1000} secondes.`));
   }, timeoutMs);
   const onMessage = event => {
     if (event.data.id !== id) return;
@@ -1303,14 +1303,15 @@ async function refreshStatus() {
     const recovery = Boolean(status.recoveryAvailable);
     const pendingCount = Number(status.pending || 0);
     const syncState = String(status.syncState || 'IDLE').toUpperCase();
-    const networkDegraded = syncState === 'RETRYING' && pendingCount > 0;
-    setIndicator('#prometheeIndicator', !status.connected ? 'bad' : (networkDegraded ? 'warn' : 'ok'),
-      !status.connected ? 'PROMÉTHÉE OFFLINE' : (networkDegraded ? 'PROMÉTHÉE RETRY' : 'PROMÉTHÉE'));
+    const authExpired = status.authState === 'EXPIRED';
+    const networkDegraded = syncState === 'RETRYING' || ['RENEWING', 'RETRYING'].includes(status.authState);
+    setIndicator('#prometheeIndicator', !status.connected || authExpired ? 'bad' : (networkDegraded ? 'warn' : 'ok'),
+      authExpired ? 'SESSION EXPIRÉE' : !status.connected ? 'PROMÉTHÉE OFFLINE' : (networkDegraded ? 'PROMÉTHÉE RETRY' : 'PROMÉTHÉE'));
     const simReconnecting = String(status.simLinkState || '').toUpperCase() === 'RECONNECTING';
     setIndicator('#simIndicator', status.latest ? 'ok' : (simReconnecting ? 'warn' : ((status.detectedSimulators || []).length ? 'warn' : 'bad')),
       status.latest ? 'SIM' : (simReconnecting ? 'SIM RECONNECT' : 'SIM WAIT'));
     setIndicator('#trackingIndicator', recording ? 'ok' : (recovery ? 'warn' : 'pending'), recording ? 'TRACKING' : (recovery ? 'RECOVERY' : 'TRACKING'));
-    setIndicator('#syncIndicator', pendingCount === 0 ? 'ok' : (networkDegraded ? 'bad' : 'warn'), pendingCount === 0 ? 'SYNC' : `SYNC ${pendingCount}`);
+    setIndicator('#syncIndicator', authExpired || networkDegraded ? 'bad' : pendingCount === 0 ? 'ok' : 'warn', pendingCount === 0 ? 'SYNC' : `SYNC ${pendingCount}`);
     updateWorkflow();
     renderRecovery(status);
     renderAircraftCapabilities(status.aircraftCapabilities || status.AircraftCapabilities);
@@ -1326,7 +1327,7 @@ async function refreshStatus() {
     const networkWarning = recording && networkDegraded
       ? `Prométhée indisponible — le vol continue d’être enregistré localement. ${pendingCount} message${pendingCount > 1 ? 's' : ''} en attente ; votre vol reste sauvegardé.`
       : '';
-    setText($('#warning'), simulatorWarning || networkWarning || status.warning || '');
+    setText($('#warning'), authExpired ? 'Session Air Inter expirée — reconnectez-vous sans abandonner le vol local.' : simulatorWarning || networkWarning || status.warning || '');
     const altitude = value('altitude', 'Altitude', 'altitudeMslFeet', 'AltitudeMslFeet');
     const groundSpeed = value('gs', 'Gs', 'groundSpeedKnots', 'GroundSpeedKnots');
     const fuel = value('fuel', 'Fuel', 'fuelWeight', 'FuelWeight');

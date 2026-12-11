@@ -29,28 +29,35 @@ public sealed class ArgosDesktopAuth
         return client;
     }
 
-    public async Task<JsonElement> SignInAsync(PhpVmsClient promethee, string prometheeServer)
+    public Task<JsonElement> SignInAsync(PhpVmsClient promethee, string prometheeServer)
     {
-        var metadata = await LoadMetadataAsync();
-        var storedRefreshToken = ArgosTokenStore.Load(metadata.ClientId);
+        // This provider is called only under PhpVmsClient's session gate.
+        string? refreshToken = null;
+        return promethee.SignInWithArgosRenewal(prometheeServer, async interactive => {
+            var metadata = await LoadMetadataAsync();
+            if (interactive && string.IsNullOrWhiteSpace(refreshToken))
+                refreshToken = ArgosTokenStore.Load(metadata.ClientId);
 
-        if (!string.IsNullOrWhiteSpace(storedRefreshToken)) {
-            try {
-                var refreshed = await ExchangeRefreshTokenAsync(metadata, storedRefreshToken);
-                if (!string.IsNullOrWhiteSpace(refreshed.RefreshToken))
-                    ArgosTokenStore.Save(metadata.ClientId, refreshed.RefreshToken);
-                return await promethee.SignInWithArgos(prometheeServer, refreshed.AccessToken);
-            } catch (Exception exception) {
-                Trace.WriteLine($"Hermes Argos refresh failed: {exception}");
-                ArgosTokenStore.Clear();
+            ArgosTokens? tokens = null;
+            if (!string.IsNullOrWhiteSpace(refreshToken)) {
+                try {
+                    tokens = await ExchangeRefreshTokenAsync(metadata, refreshToken);
+                } catch (ArgosReauthenticationRequiredException) {
+                    refreshToken = null;
+                    ArgosTokenStore.Clear();
+                    if (!interactive) throw;
+                }
             }
-        }
 
-        var tokens = await InteractiveSignInAsync(metadata);
-        if (!string.IsNullOrWhiteSpace(tokens.RefreshToken))
-            ArgosTokenStore.Save(metadata.ClientId, tokens.RefreshToken);
-
-        return await promethee.SignInWithArgos(prometheeServer, tokens.AccessToken);
+            if (tokens is null) {
+                if (!interactive) throw new ArgosReauthenticationRequiredException();
+                tokens = await InteractiveSignInAsync(metadata);
+            }
+            refreshToken = tokens.RefreshToken ?? refreshToken;
+            if (!string.IsNullOrWhiteSpace(refreshToken))
+                ArgosTokenStore.Save(metadata.ClientId, refreshToken);
+            return new ArgosAccess(tokens.AccessToken, tokens.ExpiresAt);
+        });
     }
 
     public void ForgetSession() => ArgosTokenStore.Clear();
@@ -232,11 +239,25 @@ public sealed class ArgosDesktopAuth
 
     private async Task<ArgosTokens> ExchangeAsync(string endpoint, Dictionary<string, string> form)
     {
-        using var response = await http.PostAsync(endpoint, new FormUrlEncodedContent(form));
-        var content = await response.Content.ReadAsStringAsync();
+        var refreshing = form.TryGetValue("grant_type", out var grant) && grant == "refresh_token";
+        // An ambiguous refresh response may already have consumed the rotating
+        // token. Never replay that token and trigger family-reuse revocation.
+        HttpResponseMessage response;
+        try {
+            response = await http.PostAsync(endpoint, new FormUrlEncodedContent(form));
+        } catch (Exception exception) when (refreshing && (exception is HttpRequestException or TaskCanceledException)) {
+            throw new ArgosReauthenticationRequiredException();
+        }
+        using var ownedResponse = response;
+        string content;
+        try { content = await response.Content.ReadAsStringAsync(); }
+        catch (Exception exception) when (refreshing && (exception is HttpRequestException or TaskCanceledException)) {
+            throw new ArgosReauthenticationRequiredException();
+        }
         if (!response.IsSuccessStatusCode) {
-            var description = SafeOAuthError(content);
-            throw new InvalidOperationException(description ?? $"Argos a refusé l’échange OAuth (HTTP {(int)response.StatusCode}).");
+            if (refreshing && response.StatusCode != HttpStatusCode.TooManyRequests)
+                throw new ArgosReauthenticationRequiredException();
+            throw new InvalidOperationException($"Argos a refusé l’échange OAuth (HTTP {(int)response.StatusCode}).");
         }
 
         using var document = JsonDocument.Parse(content);
@@ -246,7 +267,9 @@ public sealed class ArgosDesktopAuth
             ? refresh.GetString() : null;
         var idToken = root.TryGetProperty("id_token", out var id) && id.ValueKind == JsonValueKind.String
             ? id.GetString() : null;
-        return new ArgosTokens(accessToken, refreshToken, idToken);
+        var seconds = root.TryGetProperty("expires_in", out var expiry) && expiry.ValueKind == JsonValueKind.Number
+            && expiry.TryGetInt32(out var ttl) && ttl > 0 ? Math.Min(ttl, 86400) : 3600;
+        return new ArgosTokens(accessToken, refreshToken, idToken, DateTimeOffset.UtcNow.AddSeconds(seconds));
     }
 
     private async Task ValidateIdTokenAsync(ArgosMetadata metadata, string jwt, string expectedNonce)
@@ -428,5 +451,5 @@ public sealed class ArgosDesktopAuth
         string TokenEndpoint,
         string JwksUri);
 
-    private sealed record ArgosTokens(string AccessToken, string? RefreshToken, string? IdToken);
+    private sealed record ArgosTokens(string AccessToken, string? RefreshToken, string? IdToken, DateTimeOffset ExpiresAt);
 }

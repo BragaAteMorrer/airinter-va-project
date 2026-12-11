@@ -16,6 +16,12 @@ public sealed class TelemetryService(ISimulatorConnector sim, FlightRecorder rec
 
     public async Task Tick()
     {
+        Capture();
+        await SyncIfDueAsync();
+    }
+
+    public void Capture()
+    {
         sim.Poll();
         var now = DateTimeOffset.UtcNow;
         var simulatorAvailable = sim.LatestSnapshot is not null;
@@ -27,7 +33,11 @@ public sealed class TelemetryService(ISimulatorConnector sim, FlightRecorder rec
         }
         simulatorWasAvailable = simulatorAvailable;
         if (sim.LatestSnapshot is not null) recorder.Capture(sim.LatestSnapshot);
+    }
 
+    public async Task SyncIfDueAsync()
+    {
+        var now = DateTimeOffset.UtcNow;
         if (!client.Connected) {
             SyncState = "DISCONNECTED";
             return;

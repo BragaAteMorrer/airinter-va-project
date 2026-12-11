@@ -127,10 +127,11 @@ public sealed class PrometheeWindow : Window
 
     private async Task Tick()
     {
+        telemetry.Capture();
         if (ticking) return;
         ticking = true;
         try {
-            await telemetry.Tick();
+            await telemetry.SyncIfDueAsync();
             var operationId = recorder.Flight?.OperationId ?? presence.CurrentOperationId;
             if (client.Connected && !string.IsNullOrWhiteSpace(operationId)
                 && DateTimeOffset.UtcNow >= nextDatalinkPollAt) {
@@ -437,6 +438,7 @@ public sealed class PrometheeWindow : Window
 
         return new {
             connected=client.Connected,
+            authState=client.AuthState,
             sim=sim.Status,
             detectedSimulators=SimulatorDetector.DetectRunning(),
             activeConnector=sim.Active is null ? null : new {
