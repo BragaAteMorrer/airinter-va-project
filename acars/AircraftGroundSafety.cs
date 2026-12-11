@@ -19,6 +19,20 @@ public static class AircraftGroundSafety
     public static bool IsFenix(AircraftSnapshot snapshot) =>
         IsFenixIdentity(snapshot.AircraftTitle, snapshot.AircraftIcao, snapshot.AircraftModel);
 
+    // Temporary Fenix telemetry workaround: only use positive evidence of
+    // stopped engines and a valid stationary ground sample. Never modify
+    // ParkingBrake or StandSecured, and never apply to a generic A320.
+    public static bool CanUseFenixParkingFallback(AircraftSnapshot snapshot) =>
+        IsFenix(snapshot)
+        && snapshot.OnGround == true
+        && snapshot.GroundSpeedKnots is { } speed
+        && double.IsFinite(speed) && speed >= 0 && speed < 1
+        && snapshot.EnginesRunning is { Count: >= 2 } engines
+        && !engines.Any(running => running);
+
+    public static bool CanConfirmStandForWorkflow(AircraftSnapshot snapshot) =>
+        IsSecured(snapshot) == true || CanUseFenixParkingFallback(snapshot);
+
     public static bool? IsSecured(AircraftSnapshot snapshot)
     {
         if (snapshot.ParkingBrake == true) return true;

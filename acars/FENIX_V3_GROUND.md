@@ -41,7 +41,7 @@ Les valeurs absentes sont `null`, jamais considérées comme `true`.
 
 - **START** : avion au sol, stationnement confirmé, vitesse sol
   strictement inférieure à 2 kt et moteurs arrêtés (si leurs états
-  sont remontés). Une valeur `null` de stationnement bloque START.
+  sont remontés). Une valeur `null` de stationnement bloque START hors exception temporaire ci-dessous.
 - **IN** : après `TAXI_IN`, au sol, vitesse sol strictement inférieure
   à 2 kt, stationnement confirmé et stable au moins 15 secondes.
 - **OUT** : ne déclenche pas OUT à basse vitesse si le stationnement
@@ -49,6 +49,18 @@ Les valeurs absentes sont `null`, jamais considérées comme `true`.
   l'ancien mécanisme de récupération d'un OUT manquant.
 - **Ne jamais** enregistrer une cale comme frein de parc serré.
   Le statut brut `ParkingBrake` conserve sa valeur réelle.
+
+## Hotfix 1.0.48 — exception temporaire
+
+Sur Fenix A319/A320/A321 détecté par la télémétrie, START et IN peuvent
+être validés sans frein/cales confirmés uniquement si l'avion est au sol,
+sa vitesse est connue et comprise entre 0 et moins de 1 kt, et au moins
+deux états moteurs sont disponibles et tous arrêtés. IN conserve son
+délai de 15 secondes ; mouvement ou redémarrage moteur invalide
+l'exception. Les valeurs brutes et StandSecured restent inchangés.
+Les autres appareils conservent leurs contrôles habituels.
+Cette exception ne certifie pas l'immobilisation physique ; le pilote
+doit toujours sécuriser l'avion dans le simulateur.
 
 ## Si Hermès affiche « Fenix : indisponible · cales : indisponibles »
 

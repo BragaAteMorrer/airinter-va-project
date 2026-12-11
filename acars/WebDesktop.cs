@@ -127,10 +127,11 @@ public sealed class PrometheeWindow : Window
 
     private async Task Tick()
     {
+        telemetry.Capture();
         if (ticking) return;
         ticking = true;
         try {
-            await telemetry.Tick();
+            await telemetry.SyncIfDueAsync();
             var operationId = recorder.Flight?.OperationId ?? presence.CurrentOperationId;
             if (client.Connected && !string.IsNullOrWhiteSpace(operationId)
                 && DateTimeOffset.UtcNow >= nextDatalinkPollAt) {
@@ -437,6 +438,7 @@ public sealed class PrometheeWindow : Window
 
         return new {
             connected=client.Connected,
+            authState=client.AuthState,
             sim=sim.Status,
             detectedSimulators=SimulatorDetector.DetectRunning(),
             activeConnector=sim.Active is null ? null : new {
@@ -537,7 +539,7 @@ public sealed class PrometheeWindow : Window
         var snapshot = sim.LatestSnapshot ?? throw new InvalidOperationException("Le simulateur n’est pas encore connecté.");
         if (snapshot.OnGround != true)
             throw new InvalidOperationException("START FLIGHT refusé : l’avion doit être au sol.");
-        if (snapshot.StandSecured != true)
+        if (!AircraftGroundSafety.CanConfirmStandForWorkflow(snapshot))
             throw new InvalidOperationException("START FLIGHT refusé : serrez le frein de parc ou, sur Fenix, installez les cales (télémétrie confirmée).");
         if (snapshot.GroundSpeedKnots is not { } speed || speed >= 2)
             throw new InvalidOperationException("START FLIGHT refusé : avion non immobilisé au parking.");
