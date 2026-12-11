@@ -1,0 +1,45 @@
+{
+  "revision": "REPLACE_WITH_RELEASE_SHA",
+  "checks": {
+    "ci": {
+      "status": "pending",
+      "evidence": ""
+    },
+    "dependency_audit": {
+      "status": "pending",
+      "evidence": ""
+    },
+    "host_preflight": {
+      "status": "pending",
+      "evidence": ""
+    },
+    "migration_rehearsal": {
+      "status": "pending",
+      "evidence": ""
+    },
+    "backup_restore": {
+      "status": "pending",
+      "evidence": ""
+    },
+    "anonymous_smoke": {
+      "status": "pending",
+      "evidence": ""
+    },
+    "authenticated_journey": {
+      "status": "pending",
+      "evidence": ""
+    },
+    "performance": {
+      "status": "pending",
+      "evidence": ""
+    },
+    "simulator_recovery": {
+      "status": "pending",
+      "evidence": ""
+    },
+    "rollback_rehearsal": {
+      "status": "pending",
+      "evidence": ""
+    }
+  }
+}
