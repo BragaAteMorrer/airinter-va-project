@@ -102,4 +102,46 @@ public sealed class AircraftGroundSafetyTests
         var decision = engine.Process(moving with { SampleId = Guid.NewGuid(), RecordedAt = t.AddSeconds(25), GroundSpeedKnots = 5 });
         Assert.DoesNotContain(decision.Events, x => x.Type == "IN");
     }
+
+    [Theory]
+    [InlineData("Fenix Simulations A320 CFM", true)]
+    [InlineData("Fenix Simulations A319", true)]
+    [InlineData("Fenix Simulations A321", true)]
+    [InlineData("iniBuilds A320neo", false)]
+    [InlineData("Fenix other aircraft", false)]
+    public void Fallback_is_scoped_to_Fenix_family(string title, bool expected)
+    {
+        var snapshot = Snapshot(title, false);
+        Assert.Equal(expected, AircraftGroundSafety.CanConfirmStandForWorkflow(snapshot));
+        Assert.False(snapshot.StandSecured);
+        Assert.False(snapshot.ParkingBrake);
+    }
+
+    [Fact]
+    public void Fallback_requires_positive_ground_speed_and_engine_evidence()
+    {
+        var snapshot = Snapshot("Fenix A320", null);
+        Assert.True(AircraftGroundSafety.CanUseFenixParkingFallback(snapshot));
+        Assert.Null(snapshot.StandSecured);
+        Assert.False(AircraftGroundSafety.CanUseFenixParkingFallback(snapshot with { OnGround = false }));
+        Assert.False(AircraftGroundSafety.CanUseFenixParkingFallback(snapshot with { GroundSpeedKnots = null }));
+        Assert.False(AircraftGroundSafety.CanUseFenixParkingFallback(snapshot with { GroundSpeedKnots = 1 }));
+        Assert.False(AircraftGroundSafety.CanUseFenixParkingFallback(snapshot with { EnginesRunning = null }));
+        Assert.False(AircraftGroundSafety.CanUseFenixParkingFallback(snapshot with { EnginesRunning = [false, true] }));
+    }
+
+    [Fact]
+    public void Fenix_fallback_confirms_IN_after_15_seconds_and_resets_on_engine_restart()
+    {
+        var engine = new FlightTrackingEngine();
+        engine.Restore(FlightPhase.TaxiIn);
+        var t = DateTimeOffset.UtcNow;
+        var parked = Snapshot("Fenix A320", false);
+        engine.Process(parked with { RecordedAt = t });
+        engine.Process(parked with { SampleId = Guid.NewGuid(), RecordedAt = t.AddSeconds(10), EnginesRunning = [true, false] });
+        var early = engine.Process(parked with { SampleId = Guid.NewGuid(), RecordedAt = t.AddSeconds(16) });
+        Assert.DoesNotContain(early.Events, x => x.Type == "IN");
+        var confirmed = engine.Process(parked with { SampleId = Guid.NewGuid(), RecordedAt = t.AddSeconds(31) });
+        Assert.Contains(confirmed.Events, x => x.Type == "IN");
+    }
 }

@@ -4,65 +4,173 @@ using System.Text.Json;
 
 namespace Promethee;
 
+public sealed record ArgosAccess(string AccessToken, DateTimeOffset ExpiresAt);
+
+public sealed class ArgosReauthenticationRequiredException() : InvalidOperationException("Votre session a expiré. Connectez-vous à nouveau.") { }
+
 public sealed class PhpVmsClient
 {
-    private readonly HttpClient http = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(20) };
+    private readonly HttpClient http;
+    private readonly TimeProvider clock;
+    private readonly SemaphoreSlim sessionGate = new(1, 1);
     private string credential = "";
+    private Func<bool, Task<ArgosAccess>>? acquireArgos;
+    private ArgosAccess? pendingArgos;
+    private string? argosPilotId;
+    private DateTimeOffset renewAt = DateTimeOffset.MaxValue;
+    private DateTimeOffset retryAfter = DateTimeOffset.MinValue;
+    private long sessionGeneration;
+    private volatile string authState = "DISCONNECTED";
+    public string AuthState => authState;
+
+    private sealed record Session(string Server, string Token, long Generation);
+    private sealed class SessionExpiredException() : InvalidOperationException("Votre session a expiré. Connectez-vous à nouveau.") { }
 
     public string Server { get; private set; } = "";
     public bool Connected => credential.Length > 0;
     public string LoginEndpoint => string.IsNullOrWhiteSpace(Server) ? "" : Server + "/api/acars/session";
 
-    public PhpVmsClient() => http.DefaultRequestHeaders.UserAgent.ParseAdd("Promethee-ACARS/2.1");
+    public PhpVmsClient() : this(new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(20) }, TimeProvider.System) { }
 
-
-    public async Task<JsonElement> SignInWithArgos(string server, string argosAccessToken)
+    public PhpVmsClient(HttpClient http, TimeProvider clock)
     {
-        var validatedServer = ValidateServer(server);
-        Server = validatedServer;
+        this.http = http;
+        this.clock = clock;
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("Promethee-ACARS/2.1");
+    }
 
-        if (string.IsNullOrWhiteSpace(argosAccessToken))
-            throw new InvalidOperationException("La session Argos est vide.");
 
+    public Task<JsonElement> SignInWithArgos(string server, string argosAccessToken) =>
+        SignInArgosCore(server, _ => Task.FromResult(new ArgosAccess(argosAccessToken, DateTimeOffset.MaxValue)), false);
+
+    public Task<JsonElement> SignInWithArgosRenewal(string server, Func<bool, Task<ArgosAccess>> acquire) =>
+        SignInArgosCore(server, acquire, true);
+
+    private async Task<JsonElement> SignInArgosCore(string server, Func<bool, Task<ArgosAccess>> acquire, bool renewable)
+    {
+        var validated = ValidateServer(server);
+        await sessionGate.WaitAsync();
         try {
-            using var request = new HttpRequestMessage(HttpMethod.Post, validatedServer + "/api/acars/argos") {
-                Content = JsonContent.Create(new { access_token = argosAccessToken })
-            };
-            request.Headers.Add("Accept", "application/json");
+            if (Connected && !FlightRecorder.SameServer(Server, validated))
+                throw new InvalidOperationException("Déconnectez-vous avant de changer de serveur.");
+            var access = await acquire(true);
+            var (token, user, pilotId) = await ExchangeArgosSession(validated, access.AccessToken);
+            if (argosPilotId is not null && pilotId != argosPilotId)
+                throw new InvalidOperationException("Le compte Argos ne correspond pas au pilote connecté. Déconnectez-vous avant de changer de compte.");
+            Server = validated;
+            credential = token;
+            argosPilotId = pilotId;
+            acquireArgos = renewable ? acquire : null;
+            pendingArgos = null;
+            renewAt = renewable ? RenewalTime(access.ExpiresAt) : DateTimeOffset.MaxValue;
+            retryAfter = DateTimeOffset.MinValue;
+            sessionGeneration++;
+            authState = "AUTHENTICATED";
+            return user;
+        } finally {
+            sessionGate.Release();
+        }
+    }
 
-            using var response = await http.SendAsync(request);
-            var responseBody = await response.Content.ReadAsStringAsync();
-            if (!response.IsSuccessStatusCode) {
-                var serverMessage = SafeServerMessage(responseBody);
-                System.Diagnostics.Trace.WriteLine($"ACARS Argos bridge {validatedServer}/api/acars/argos returned {(int)response.StatusCode}: {responseBody}");
-                throw new InvalidOperationException(response.StatusCode switch {
-                    System.Net.HttpStatusCode.Unauthorized => serverMessage ?? "La session Argos est invalide ou expirée.",
-                    System.Net.HttpStatusCode.Forbidden => serverMessage ?? "Votre compte Argos ne permet pas d’utiliser Hermès.",
-                    System.Net.HttpStatusCode.BadGateway => serverMessage ?? "Prométhée ne parvient pas à joindre Argos.",
-                    _ => serverMessage ?? $"Prométhée a refusé la session Argos (HTTP {(int)response.StatusCode})."
-                });
+    private DateTimeOffset RenewalTime(DateTimeOffset expiry)
+    {
+        var now = clock.GetUtcNow();
+        var remaining = expiry - now;
+        return now + TimeSpan.FromTicks(Math.Max(0, remaining.Ticks - Math.Min(TimeSpan.FromMinutes(5).Ticks, remaining.Ticks / 4)));
+    }
+
+    private async Task<(string Token, JsonElement User, string PilotId)> ExchangeArgosSession(string server, string accessToken)
+    {
+        if (string.IsNullOrWhiteSpace(accessToken))
+            throw new InvalidOperationException("La session Argos est vide.");
+        using var request = new HttpRequestMessage(HttpMethod.Post, server + "/api/acars/argos") {
+            Content = JsonContent.Create(new { access_token = accessToken })
+        };
+        request.Headers.Add("Accept", "application/json");
+        using var response = await http.SendAsync(request);
+        if (response.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
+            throw new ArgosReauthenticationRequiredException();
+        if (!response.IsSuccessStatusCode)
+            throw new InvalidOperationException($"Prométhée a refusé la session Argos (HTTP {(int)response.StatusCode}).");
+        var data = UnwrapData(await response.Content.ReadFromJsonAsync<JsonElement>());
+        if (!data.TryGetProperty("access_token", out var value) || value.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(value.GetString()))
+            throw new InvalidOperationException("Prométhée n’a pas créé la session Hermès après la connexion Argos.");
+        var token = value.GetString()!;
+        // Validate the candidate before replacing the active credential.
+        var user = await SendRequestCore(HttpMethod.Get, "v1/me", null, new Session(server, token, sessionGeneration));
+        if (user.ValueKind != JsonValueKind.Object || !user.TryGetProperty("id", out var id)
+            || id.ValueKind is not (JsonValueKind.String or JsonValueKind.Number) || string.IsNullOrWhiteSpace(id.ToString()))
+            throw new InvalidOperationException("Prométhée n’a pas identifié le pilote.");
+        return (token, user, id.ToString());
+    }
+
+    private async Task RenewArgosLocked()
+    {
+        if (acquireArgos is null || authState == "EXPIRED")
+            throw new ArgosReauthenticationRequiredException();
+        var now = clock.GetUtcNow();
+        if (now < retryAfter)
+            throw new InvalidOperationException("Renouvellement Argos temporairement indisponible. Nouvelle tentative automatique.");
+        authState = "RENEWING";
+        try {
+            // A bridge outage must not repeatedly rotate the refresh token.
+            if (pendingArgos is null || pendingArgos.ExpiresAt <= now.AddSeconds(30))
+                pendingArgos = await acquireArgos(false);
+            var (token, _, pilotId) = await ExchangeArgosSession(Server, pendingArgos.AccessToken);
+            if (pilotId != argosPilotId)
+                throw new ArgosReauthenticationRequiredException();
+            credential = token;
+            renewAt = RenewalTime(pendingArgos.ExpiresAt);
+            pendingArgos = null;
+            retryAfter = DateTimeOffset.MinValue;
+            authState = "AUTHENTICATED";
+        } catch (Exception exception) when (exception is ArgosReauthenticationRequiredException or SessionExpiredException) {
+            pendingArgos = null;
+            authState = "EXPIRED";
+            throw new ArgosReauthenticationRequiredException();
+        } catch (Exception) {
+            retryAfter = clock.GetUtcNow().AddSeconds(10);
+            authState = "RETRYING";
+            throw new InvalidOperationException("Renouvellement Argos temporairement indisponible. Nouvelle tentative automatique.");
+        }
+    }
+
+    private async Task<Session> PrepareSession(string? expectedServer, Session? rejected = null)
+    {
+        await sessionGate.WaitAsync();
+        try {
+            if (!Connected) throw new InvalidOperationException("Connectez-vous à votre compte pilote.");
+            if (expectedServer is not null && !FlightRecorder.SameServer(expectedServer, Server))
+                throw new InvalidOperationException("Synchronisation refusée : ce vol appartient à un autre serveur Prométhée.");
+            if (rejected is not null && rejected.Generation != sessionGeneration)
+                throw new ArgosReauthenticationRequiredException();
+            if (authState == "EXPIRED") throw new ArgosReauthenticationRequiredException();
+            if ((rejected is not null && rejected.Token == credential) ||
+                (acquireArgos is not null && clock.GetUtcNow() >= renewAt)) {
+                if (acquireArgos is null) {
+                    authState = "EXPIRED";
+                    throw new ArgosReauthenticationRequiredException();
+                }
+                await RenewArgosLocked();
             }
-
-            using var document = JsonDocument.Parse(responseBody);
-            var root = document.RootElement;
-            var data = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("data", out var wrapped) ? wrapped : root;
-            if (!data.TryGetProperty("access_token", out var token) || string.IsNullOrWhiteSpace(token.GetString()))
-                throw new InvalidOperationException("Prométhée n’a pas créé la session Hermès après la connexion Argos.");
-
-            credential = token.GetString()!;
-            return await Send("v1/me");
-        } catch (HttpRequestException ex) {
-            System.Diagnostics.Trace.WriteLine($"ACARS Argos bridge transport failure: {ex}");
-            throw new InvalidOperationException($"Connexion réseau impossible vers {validatedServer} lors de l’échange Argos.");
-        } catch (TaskCanceledException) {
-            throw new InvalidOperationException("Délai dépassé lors de l’échange de la session Argos avec Prométhée.");
+            return new Session(Server, credential, sessionGeneration);
+        } finally {
+            sessionGate.Release();
         }
     }
 
     public async Task<JsonElement> SignIn(string server, string login, string password)
     {
+        await sessionGate.WaitAsync();
+        try { return await SignInLegacyLocked(server, login, password); }
+        finally { sessionGate.Release(); }
+    }
+
+    private async Task<JsonElement> SignInLegacyLocked(string server, string login, string password)
+    {
         var validatedServer = ValidateServer(server);
-        Server = validatedServer;
+        if (Connected && argosPilotId is not null)
+            throw new InvalidOperationException("Déconnectez-vous avant de changer de compte.");
         if (string.IsNullOrWhiteSpace(login) || string.IsNullOrWhiteSpace(password))
             throw new InvalidOperationException("Saisissez votre identifiant et votre mot de passe.");
         try {
@@ -80,9 +188,18 @@ public sealed class PhpVmsClient
             var data = json.TryGetProperty("data", out var wrapped) ? wrapped : json;
             if (!data.TryGetProperty("access_token", out var token) || string.IsNullOrWhiteSpace(token.GetString()))
                 throw new InvalidOperationException("Impossible de se connecter au serveur Prométhée.");
+            var candidate = token.GetString()!;
+            var user = await SendRequestCore(HttpMethod.Get, "user", null, new Session(validatedServer, candidate, sessionGeneration));
             Server = validatedServer;
-            credential = token.GetString()!;
-            return await Send("user");
+            credential = candidate;
+            acquireArgos = null;
+            pendingArgos = null;
+            argosPilotId = null;
+            renewAt = DateTimeOffset.MaxValue;
+            retryAfter = DateTimeOffset.MinValue;
+            sessionGeneration++;
+            authState = "AUTHENTICATED";
+            return user;
         } catch (HttpRequestException ex) {
             System.Diagnostics.Trace.WriteLine($"ACARS login transport failure: {ex}");
             throw new InvalidOperationException($"Connexion réseau impossible vers {validatedServer} ({ex.GetType().Name}: {ex.Message}).");
@@ -103,7 +220,7 @@ public sealed class PhpVmsClient
     {
         if (!FlightRecorder.SameServer(expectedServer, Server))
             throw new InvalidOperationException("Synchronisation refusée : ce vol appartient à un autre serveur Prométhée.");
-        return SendRequest(body is null ? HttpMethod.Get : HttpMethod.Post, path, body);
+        return SendRequest(body is null ? HttpMethod.Get : HttpMethod.Post, path, body, expectedServer);
     }
 
     public Task<JsonElement> Delete(string path) =>
@@ -124,8 +241,22 @@ public sealed class PhpVmsClient
 
     public async Task SignOut()
     {
+        await sessionGate.WaitAsync();
+        try { await SignOutLocked(); }
+        finally { sessionGate.Release(); }
+    }
+
+    private async Task SignOutLocked()
+    {
         var token = credential;
         credential = "";
+        acquireArgos = null;
+        pendingArgos = null;
+        argosPilotId = null;
+        renewAt = DateTimeOffset.MaxValue;
+        retryAfter = DateTimeOffset.MinValue;
+        sessionGeneration++;
+        authState = "DISCONNECTED";
 
         if (string.IsNullOrWhiteSpace(token) || string.IsNullOrWhiteSpace(Server))
             return;
@@ -145,12 +276,33 @@ public sealed class PhpVmsClient
         }
     }
 
-    private async Task<JsonElement> SendRequest(HttpMethod method, string path, object? body = null)
+    private async Task<JsonElement> SendRequest(HttpMethod method, string path, object? body = null, string? expectedServer = null)
     {
-        if (!Connected) throw new InvalidOperationException("Connectez-vous à votre compte pilote.");
+        var session = await PrepareSession(expectedServer);
         try {
-            using var request = new HttpRequestMessage(method, Server + "/api/" + path);
-            request.Headers.Authorization = new("Bearer", credential);
+            return await SendRequestCore(method, path, body, session);
+        } catch (SessionExpiredException) {
+            // Retry only an explicit authentication rejection, never a timeout or 5xx
+            // on a potentially committed write. Concurrent 401s share one renewal.
+            var renewed = await PrepareSession(expectedServer, session);
+            try {
+                return await SendRequestCore(method, path, body, renewed);
+            } catch (SessionExpiredException) {
+                await sessionGate.WaitAsync();
+                try {
+                    if (renewed.Generation == sessionGeneration && renewed.Token == credential)
+                        authState = "EXPIRED";
+                } finally { sessionGate.Release(); }
+                throw;
+            }
+        }
+    }
+
+    private async Task<JsonElement> SendRequestCore(HttpMethod method, string path, object? body, Session session)
+    {
+        try {
+            using var request = new HttpRequestMessage(method, session.Server + "/api/" + path);
+            request.Headers.Authorization = new("Bearer", session.Token);
             request.Headers.Add("Accept", "application/json");
             if (body is not null) request.Content = JsonContent.Create(body);
             using var response = await http.SendAsync(request);
@@ -158,6 +310,8 @@ public sealed class PhpVmsClient
                 var responseBody = await response.Content.ReadAsStringAsync();
                 System.Diagnostics.Trace.WriteLine($"ACARS API {method} {path} returned {(int)response.StatusCode}: {responseBody}");
                 var serverMessage = SafeServerMessage(responseBody);
+                if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+                    throw new SessionExpiredException();
                 if (method == HttpMethod.Delete && path.StartsWith("v1/pireps/", StringComparison.Ordinal)
                     && response.StatusCode == System.Net.HttpStatusCode.NotFound
                     && serverMessage?.Contains("No query results for model [App\\Models\\Pirep]", StringComparison.Ordinal) == true)

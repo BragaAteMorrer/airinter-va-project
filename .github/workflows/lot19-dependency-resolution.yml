@@ -44,9 +44,16 @@ jobs:
           else
             # Probe a Laravel 12 candidate in the disposable checkout only.
             composer require --no-update --no-scripts --no-plugins 'php:^8.2' 'laravel/framework:^12.74' 'guzzlehttp/guzzle:^7.15.2' 'psr/container:^2.0' 'symfony/console:^6.4.51 || ^7.4' 'symfony/http-client:^7.4' 'symfony/yaml:^7.4' 'symfony/mailgun-mailer:^7.4' 'symfony/postmark-mailer:^7.4' 'symfony/event-dispatcher:^7.4'
+            # Keep this candidate isolated: never overwrite the deployed lock.
+            composer require --no-update --no-scripts --no-plugins 'myclabs/deep-copy:^1.13.4' 'composer/composer:^2.10.3' 'league/commonmark:>2.10.1'
             composer require --dev --no-update --no-scripts --no-plugins 'nunomaduro/collision:^8.0'
             composer config extra.symfony.require '^7.4'
-            composer update --with-all-dependencies --no-install --no-scripts --no-plugins --no-interaction
+            if ! composer update --with-all-dependencies --no-install --no-scripts --no-plugins --no-interaction; then
+              echo 'Laravel 12 and Symfony 7 compatibility blockers:'
+              composer prohibits laravel/framework 12.74.0 --locked --tree || true
+              composer prohibits symfony/console 7.4.24 --locked --tree || true
+              exit 1
+            fi
           fi
           composer validate --no-check-publish
       - name: Audit candidate

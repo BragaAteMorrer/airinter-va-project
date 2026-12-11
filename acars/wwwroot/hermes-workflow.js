@@ -1,5 +1,3 @@
-// Hermès modularization phase 2 — workflow domain.
-// Classic script: preserves the existing shared runtime/global handler contract.
 
 let dispatchRequestSequence = 0;
 function captureFlightContext() {
@@ -69,8 +67,6 @@ function buildWorkflowState() {
   return server ? {
     operation: Boolean(server.operation || selectedOperation),
     aircraft: Boolean(server.aircraft || selectedAircraft?.id),
-    // The desktop already owns the imported briefing before Prométhée's next
-    // dispatch refresh. Do not visually regress to step 03 during that window.
     ofp: Boolean(server.ofp || flightPlan || selectedOperation?.simbrief?.available),
     pirep: Boolean(server.pirep || pirepId)
   } : {
@@ -326,6 +322,20 @@ function updateNextAction(state, ready) {
   button.onclick = action;
 }
 
+function fenixParkingFallback(latest) {
+  const identity = [
+    snapshotValue(latest, 'aircraftTitle', 'AircraftTitle'),
+    snapshotValue(latest, 'aircraftIcao', 'AircraftIcao'),
+    snapshotValue(latest, 'aircraftModel', 'AircraftModel')
+  ].join(' ');
+  const speed = snapshotValue(latest, 'groundSpeedKnots', 'GroundSpeedKnots');
+  const engines = snapshotValue(latest, 'enginesRunning', 'EnginesRunning');
+  return /fenix/i.test(identity) && /A31[9]|A32[01]/i.test(identity)
+    && snapshotValue(latest, 'onGround', 'OnGround') === true
+    && Number.isFinite(speed) && speed >= 0 && speed < 1
+    && Array.isArray(engines) && engines.length >= 2 && engines.every(value => value === false);
+}
+
 function updatePreflight(status, state, ready) {
   const container = $('#preflightChecks');
   if (!container) return;
@@ -345,7 +355,6 @@ function updatePreflight(status, state, ready) {
   const detectedAdapter = capabilityReport.adapterId || capabilityReport.AdapterId || null;
   const acceptedAdapters = Array.isArray(selectedVariant?.adapter_ids) ? selectedVariant.adapter_ids : [];
   const variantMatch = acceptedAdapters.length === 0 ? null : (detectedAdapter ? acceptedAdapters.includes(detectedAdapter) : null);
-  // Chocks secure the stand; they do not alter the actual parking brake.
   const fenix = String(detectedAdapter || '').startsWith('fenix-');
   const readable = (value, positive, negative) =>
     value === null ? 'indisponible' : value === true ? positive : negative;
@@ -376,7 +385,7 @@ function updatePreflight(status, state, ready) {
                 + ' · comparaison informative')
             : (selectedVariant.label + ' · add-on sélectionné · identité simulateur informative')), 'informational'],
     ['AU SOL', onGround === null ? null : onGround === true, onGround === null ? 'information indisponible' : (onGround ? 'confirmé' : 'avion en vol'), 'blocking'],
-    ['STATIONNEMENT', standSecured === true ? true : standSecured === false ? false : null, brakeDetail, 'verify'],
+    ['STATIONNEMENT', standSecured === true ? true : standSecured === false ? false : null, brakeDetail + (standSecured !== true && fenixParkingFallback(latest) ? ' · exception Fenix temporaire : avion immobilisé, moteurs arrêtés' : ''), standSecured !== true && fenixParkingFallback(latest) ? 'informational' : 'verify'],
     ['MOTEURS', enginesStopped, enginesStopped === null ? 'information indisponible' : (enginesStopped ? 'arrêtés' : 'en fonctionnement'), 'verify']
   ];
 
@@ -420,7 +429,7 @@ function updateWorkflow() {
   const groundSpeed = snapshotValue(latest, 'groundSpeedKnots', 'GroundSpeedKnots');
   const engines = snapshotValue(latest, 'enginesRunning', 'EnginesRunning');
   const enginesStoppedOrUnknown = !Array.isArray(engines) || engines.length === 0 || !engines.some(Boolean);
-  const preflightSafe = onGround === true && standSecured === true
+  const preflightSafe = onGround === true && (standSecured === true || fenixParkingFallback(latest))
     && typeof groundSpeed === 'number' && groundSpeed < 2 && enginesStoppedOrUnknown;
   const acceptedAdapters = Array.isArray(selectedVariant?.adapter_ids) ? selectedVariant.adapter_ids : [];
   const capabilityReport = lastStatus?.aircraftCapabilities || lastStatus?.AircraftCapabilities || {};
@@ -432,17 +441,8 @@ function updateWorkflow() {
     ? (serverDispatch.can_start === true || (serverDispatch.status === 'IN_PROGRESS' && serverChecksReady))
     : (state.operation && state.aircraft && state.ofp && state.pirep);
 
-  // The visible three-phase preparation state is allowed to unlock the action
-  // even if a stale dispatch snapshot still exposes can_start=false. Clicking
-  // the button ALWAYS refreshes and re-validates the authoritative dispatch in
-  // assertDispatchCanStart(), so this removes a UI deadlock without bypassing
-  // any Prométhée safety/server rule.
   const visiblePreparationReady = state.operation && state.aircraft && state.ofp && state.pirep;
 
-  // Adapter/variant detection is useful diagnostics, but add-on title strings
-  // are not reliable enough to hard-block an otherwise valid flight. Keep the
-  // READY badge strict on real simulator safety data and let /api/start remain
-  // the final authority for refusal reasons.
   const ready = dispatchReady && readiness.simulator && preflightSafe;
   const workflow = currentCanonicalWorkflow(state);
   const status = String(workflow.state || '').toUpperCase();
@@ -450,9 +450,6 @@ function updateWorkflow() {
   const awaitingFiling = status === 'AWAITING_FILING';
   const recoveryRequired = status === 'RECOVERY';
 
-  // A stale PREPARATION_REQUIRED snapshot may still be revalidated on click,
-  // but a server-confirmed terminal/arrival state must never offer a new START.
-  // The pilot files the report from Flight Review after ARRIVAL/IN.
   const canAttemptStart = visiblePreparationReady
     && readiness.simulator
     && !terminal
@@ -479,8 +476,6 @@ function updateWorkflow() {
     node.classList.toggle('ready', ready || awaitingFiling || status === 'IN_PROGRESS');
     node.title = workflow.next_action?.label || '';
   }
-  // A local flight may be recording or paused: neither state may create
-  // a second recording. Only Resume or Recovery Center can continue it.
   const activeLocalFlight = lastStatus?.flight || lastStatus?.Flight || null;
   const localRecording = Boolean(activeLocalFlight?.recording ?? activeLocalFlight?.Recording);
   const localRecovery = Boolean(lastStatus?.recoveryAvailable);
