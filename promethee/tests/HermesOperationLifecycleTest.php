@@ -202,6 +202,17 @@ final class HermesOperationLifecycleTest extends TestCase
         $this->assertNotSame('completed', $operation['status']);
     }
 
+    public function test_aircraft_change_requires_explicit_ofp_replacement(): void
+    {
+        $fx = $this->operationFixture();
+        $url = '/api/v1/operations/'.$fx['operation_id'].'/aircraft';
+        $payload = ['aircraft_id' => $fx['second_aircraft']->id];
+        $this->put($url, $payload, [], $fx['user'])->assertStatus(409);
+        $this->put($url, $payload + ['replace_ofp' => true], [], $fx['user'])->assertOk();
+        $this->assertDatabaseHas('bids', ['id' => $fx['bid']->id, 'aircraft_id' => $fx['second_aircraft']->id]);
+        $this->assertDatabaseMissing('simbrief', ['user_id' => $fx['user']->id, 'flight_id' => $fx['flight']->id, 'aircraft_id' => $fx['aircraft']->id, 'pirep_id' => null]);
+    }
+
     public function test_03_ofp_creation_keeps_operation_active(): void
     {
         $fx = $this->operationFixture(assignAircraft: true, createOfp: true);

@@ -577,6 +577,11 @@ class AirframeMaintenanceService
             if (($state->ferry_status ?? null) === 'authorized') {
                 throw new RuntimeException('Convoyage technique en cours : maintenance A/B/C impossible avant le retour en base.');
             }
+            if ($state->active_check && $state->active_due_at && now()->gte($state->active_due_at)) {
+                $this->completeCheck($aircraftId);
+                $state = DB::table('promethee_airframe_maintenance')->where('aircraft_id', $aircraftId)->lockForUpdate()->first();
+                $aircraft->refresh();
+            }
             if ($state->active_check) {
                 throw new RuntimeException('Un check cellule est déjà en cours sur cet appareil.');
             }
@@ -690,8 +695,8 @@ class AirframeMaintenanceService
     public function completeCheck(int $aircraftId, bool $force = false, ?int $userId = null): bool
     {
         return DB::transaction(function () use ($aircraftId, $force, $userId) {
-            $state = DB::table('promethee_airframe_maintenance')->where('aircraft_id', $aircraftId)->lockForUpdate()->first();
             $aircraft = Aircraft::query()->lockForUpdate()->find($aircraftId);
+            $state = DB::table('promethee_airframe_maintenance')->where('aircraft_id', $aircraftId)->lockForUpdate()->first();
             if (!$state || !$aircraft || !$state->active_check
                 || (int) $aircraft->state !== AircraftState::PARKED) {
                 return false;
