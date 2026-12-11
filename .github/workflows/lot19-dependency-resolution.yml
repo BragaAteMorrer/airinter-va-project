@@ -12,7 +12,9 @@ on:
     paths:
       - '.github/workflows/lot19-dependency-resolution.yml'
       - 'airinter-id/composer.json'
+      - 'airinter-id/composer.lock'
       - 'promethee/composer.json'
+      - 'promethee/composer.lock'
   workflow_dispatch:
 permissions:
   contents: read
@@ -67,6 +69,23 @@ jobs:
           composer validate --no-check-publish
       - name: Audit candidate
         run: composer audit --locked --no-dev
+      - name: Install audited Promethee candidate
+        if: matrix.application == 'promethee'
+        run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Validate candidate runtime and critical operations
+        if: matrix.application == 'promethee'
+        env:
+          APP_ENV: testing
+          DB_CONNECTION: memory
+          CACHE_DRIVER: array
+          SESSION_DRIVER: array
+          QUEUE_CONNECTION: sync
+          MAIL_MAILER: array
+        run: |
+          php artisan --version
+          for suite in HermesOperationLifecycleTest ArgosAcarsIdentityTest FinanceTest PrometheeAirframeMaintenanceTest PrometheeEmergencyFerryTest; do
+            vendor/bin/phpunit "tests/$suite.php" || exit $?
+          done
       - name: Upload resolved manifest and lock for review
         if: always()
         uses: actions/upload-artifact@v4
