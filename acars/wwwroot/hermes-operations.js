@@ -608,10 +608,7 @@ async function selectOperation(operation, { focusPreparation = false } = {}) {
       }
     }
 
-  // Switching operations must be atomic from the UI point of view. Do not
-  // render the new flight with the previous flight's terminal Dispatch/OFP
-  // snapshot for even one refresh cycle (that used to show "Vol déjà terminé"
-  // on a brand-new selection).
+  // Reset stale Dispatch/OFP state before rendering the new operation.
   serverDispatch = null;
   clearOperationalWeather();
   serverCompanyScore = null;
