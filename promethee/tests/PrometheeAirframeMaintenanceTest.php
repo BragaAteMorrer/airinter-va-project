@@ -343,6 +343,24 @@ final class PrometheeAirframeMaintenanceTest extends TestCase
         $this->assertNotNull(DB::table('promethee_airframe_maintenance')->where('aircraft_id', $aircraft->id)->value('safety_hold_at'));
     }
 
+    public function test_expired_check_is_completed_before_starting_another(): void
+    {
+        $fleet = $this->createSubfleetWithAircraft(1, 'LFPO');
+        $aircraft = $fleet['aircraft']->first();
+        $aircraft->update(['status' => AircraftStatus::MAINTENANCE, 'state' => AircraftState::PARKED]);
+        DB::table('promethee_operational_bases')->updateOrInsert(['airport_id' => 'LFPO'], [
+            'kind' => 'hub', 'is_hub' => true, 'active' => true, 'check_a' => true,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $service = app(AirframeMaintenanceService::class);
+        $service->syncFleet();
+        $query = DB::table('promethee_airframe_maintenance')->where('aircraft_id', $aircraft->id);
+        $query->update(['active_check' => 'a', 'active_started_at' => now()->subHours(4), 'active_due_at' => now()->subHours(2)]);
+        $service->startCheck((int) $aircraft->id, 'a');
+        $this->assertSame('a', $query->value('active_check'));
+        $this->assertDatabaseHas('promethee_airframe_maintenance_events', ['aircraft_id' => $aircraft->id, 'event_type' => 'completed']);
+    }
+
     public function test_future_and_undated_checks_cannot_be_clotured(): void
     {
         $fleet = $this->createSubfleetWithAircraft(1, 'LFPO');

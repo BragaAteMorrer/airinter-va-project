@@ -672,8 +672,13 @@ public sealed class PrometheeWindow : Window
         // filed, leaving the server completed but the local recorder unable to
         // close. Drain every bounded telemetry batch, not just the first one.
         recorder.Pause();
-        var serverFiled = false;
         try {
+            // Recover an earlier accepted FILE without sending it a second time.
+            if (await PirepFilingConfirmation.IsFiledAsync(client, current.Server, current.PirepId)) {
+                var recoveredReview = recorder.GetReview() ?? throw new InvalidOperationException("Flight Review indisponible.");
+                recorder.Complete(); // refuses to discard any unsynchronized local evidence
+                return new { ok = true, review = recoveredReview, recovered = true };
+            }
             for (var batch = 0; batch < 200; batch++) {
                 var sent = await TelemetryService.SendPending(client, recorder);
                 if (sent == 0) break;
@@ -700,8 +705,7 @@ public sealed class PrometheeWindow : Window
                 ["landing_rate"] = f.LandingRate
             };
             if (!string.IsNullOrWhiteSpace(notes)) report["notes"] = notes;
-            await client.Send($"pireps/{Uri.EscapeDataString(f.PirepId)}/file", report);
-            serverFiled = true;
+            await PirepFilingConfirmation.SubmitAsync(client, f.Server, f.PirepId, report);
             recorder.Complete();
             return new { ok=true, review };
         } catch {

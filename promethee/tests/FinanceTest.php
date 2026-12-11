@@ -1289,6 +1289,17 @@ final class FinanceTest extends TestCase
         $this->assertSame(0, $journal->transactionsReferencingObjectQuery($inactive)->count());
     }
 
+    public function test_nightly_recovers_missing_monthly_expense_without_duplicate(): void
+    {
+        $airline = Airline::factory()->create();
+        $journal = $airline->journal ?: $airline->initJournal(setting('units.currency', 'USD'));
+        $expense = Expense::factory()->create(['airline_id' => $airline->id, 'type' => ExpenseType::MONTHLY, 'active' => true]);
+        $listener = app(\App\Cron\Nightly\ApplyExpenses::class);
+        $listener->handle(new \App\Events\CronNightly());
+        $listener->handle(new \App\Events\CronNightly());
+        $this->assertSame(1, $journal->transactionsReferencingObjectQuery($expense)->count());
+    }
+
     public function test_pirep_finance_presentation_includes_only_its_repatriation_bonus(): void
     {
         [$user, $pirep] = $this->createFullPirep();

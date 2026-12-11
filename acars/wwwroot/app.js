@@ -789,7 +789,8 @@ $('#aircraftId').onchange = async event => {
   try {
     const assignment = unwrap(await call('/api/v1/operations/' + encodeURIComponent(operationRef) + '/aircraft', {
       _method: 'PUT',
-      aircraft_id: nextAircraft.id
+      aircraft_id: nextAircraft.id,
+      replace_ofp: true
     }));
 
     selectedAircraft = assignment?.aircraft || nextAircraft;

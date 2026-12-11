@@ -35,5 +35,7 @@ class ApplyExpenses extends Listener
     {
         Log::info('Nightly: Applying daily expenses');
         $this->financeSvc->processExpenses(ExpenseType::DAILY);
+        // Retry missing monthly charges daily; the journal/expense/period guard prevents duplicates.
+        $this->financeSvc->processExpenses(ExpenseType::MONTHLY);
     }
 }

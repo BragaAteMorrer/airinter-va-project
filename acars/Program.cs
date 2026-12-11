@@ -159,7 +159,18 @@ app.MapGet("/api/diagnostics", (PhpVmsClient client, SimConnectReader sim, Fligh
 
 app.MapPost("/api/file", async (FilePirepRequest input, PhpVmsClient client, FlightRecorder recorder) =>
 {
-    await TelemetryWorker.SendPending(client, recorder);
+    var current = recorder.Flight ?? throw new InvalidOperationException("Aucun vol en cours.");
+    if (current.Phase != "IN" || current.BlockOff is null || current.BlockOn is null)
+        throw new InvalidOperationException("Attendez l’arrivée au parking et les événements OUT/IN.");
+    recorder.Pause();
+    if (await PirepFilingConfirmation.IsFiledAsync(client, current.Server, current.PirepId)) {
+        var recoveredReview = recorder.GetReview();
+        recorder.Complete();
+        return Results.Ok(new { review = recoveredReview });
+    }
+    for (var batch = 0; batch < 200; batch++) {
+        if (await TelemetryService.SendPending(client, recorder) == 0) break;
+    }
     FlightState flight;
     lock (recorder.Gate) {
         flight = recorder.Flight ?? throw new InvalidOperationException("Aucun vol en cours.");
@@ -177,7 +188,7 @@ app.MapPost("/api/file", async (FilePirepRequest input, PhpVmsClient client, Fli
     };
     if (flight.LandingRate is not null) report["landing_rate"] = flight.LandingRate.Value;
     if (!string.IsNullOrWhiteSpace(input.Notes)) report["notes"] = input.Notes.Trim();
-    await client.Send("pireps/" + Uri.EscapeDataString(flight.PirepId) + "/file", report);
+    await PirepFilingConfirmation.SubmitAsync(client, flight.Server, flight.PirepId, report);
     var review = recorder.GetReview();
     recorder.Complete();
     return Results.Ok(new { review });
