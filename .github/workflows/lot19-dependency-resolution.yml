@@ -40,12 +40,16 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${{ matrix.application }}" == airinter-id ]]; then
-            composer update laravel/framework phpseclib/phpseclib 'symfony/*' web-auth/webauthn-lib --with-all-dependencies --no-install --no-scripts --no-plugins --no-interaction
+            composer update laravel/framework laravel/passport league/oauth2-server lcobucci/jwt phpseclib/phpseclib 'symfony/*' web-auth/webauthn-lib --with-all-dependencies --no-install --no-scripts --no-plugins --no-interaction
           else
             # Probe a Laravel 12 candidate in the disposable checkout only.
             composer require --no-update --no-scripts --no-plugins 'php:^8.2' 'laravel/framework:^12.74' 'guzzlehttp/guzzle:^7.15.2' 'psr/container:^2.0' 'symfony/console:^6.4.51 || ^7.4' 'symfony/http-client:^7.4' 'symfony/yaml:^7.4' 'symfony/mailgun-mailer:^7.4' 'symfony/postmark-mailer:^7.4' 'symfony/event-dispatcher:^7.4'
             # Keep this candidate isolated: never overwrite the deployed lock.
-            composer require --no-update --no-scripts --no-plugins 'myclabs/deep-copy:^1.13.4' 'composer/composer:^2.10.3' 'league/commonmark:>2.10.1'
+            composer require --no-update --no-scripts --no-plugins 'myclabs/deep-copy:^1.13.4' 'composer/composer:^2.10.3' 'league/commonmark:>2.10.1' 'akaunting/laravel-money:^6.1' 'prettus/l5-repository:^4.0' 'madnest/madzipper:^1.7'
+            # Candidate only: the maintained queue fork retains --sansdaemon.
+            # Review service provider registration and scheduled workers before deployment.
+            composer remove queueworker/sansdaemon --no-update --no-scripts --no-plugins --no-interaction
+            composer require --no-update --no-scripts --no-plugins 'arxeiss/sansdaemon:^1.3.2'
             composer require --dev --no-update --no-scripts --no-plugins 'nunomaduro/collision:^8.0'
             composer config extra.symfony.require '^7.4'
             if ! composer update --with-all-dependencies --no-install --no-scripts --no-plugins --no-interaction; then
@@ -85,7 +89,7 @@ jobs:
       - name: Resolve and audit Argos lock
         working-directory: airinter-id
         run: |
-          composer update laravel/framework phpseclib/phpseclib 'symfony/*' web-auth/webauthn-lib --with-all-dependencies --no-install --no-scripts --no-plugins --no-interaction
+          composer update laravel/framework laravel/passport league/oauth2-server lcobucci/jwt phpseclib/phpseclib 'symfony/*' web-auth/webauthn-lib --with-all-dependencies --no-install --no-scripts --no-plugins --no-interaction
           composer validate --strict --no-check-publish
           composer audit --locked --no-dev
       - name: Commit only audited lock
